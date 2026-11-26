@@ -1,5 +1,6 @@
 const { google } = require("googleapis");
 
+const Cow = require("../models/Cow");
 const MaintenanceActivity = require("../models/MaintenanceActivity");
 const { resolveField } = require("./integrationCredentials");
 const {
@@ -19,6 +20,8 @@ const {
 } = require("./googleConnection");
 
 const EVENT_DURATION_MS = 30 * 60 * 1000;
+const EDTSP_MARKER = "Scheduled from the EDTSP cow maintenance portal.";
+const ACTIVITY_TYPES = ["Feeding", "Drinking", "Medication", "General care"];
 
 async function getCalendarId() {
   const field = await resolveField("google-calendar", "calendarId");
@@ -136,6 +139,170 @@ async function createEventForActivity({ activity, cow, auth: existingAuth }) {
   };
 }
 
+// Reads events this portal created so they can be restored on a new local
+// database. Free-form Google events are ignored because they have no cow or
+// activity type.
+function parseEdtspEvent(event) {
+  const description = String((event && event.description) || "");
+
+  if (!description.includes(EDTSP_MARKER)) return null;
+
+  const cowMatch = description.match(/^Cow:\s*(.+?)\s*\(([^()]+)\)\s*$/m);
+  const typeMatch = description.match(/^Activity:\s*(.+?)\s*$/m);
+  const startValue = event.start && event.start.dateTime;
+  const start = startValue ? new Date(startValue) : null;
+  const type = typeMatch ? typeMatch[1].trim() : "";
+
+  if (!cowMatch || !ACTIVITY_TYPES.includes(type)) return null;
+
+  if (!start || Number.isNaN(start.getTime())) return null;
+
+  const metadataIndex = description.indexOf("\n\nCow:");
+  const activityDescription = (
+    metadataIndex >= 0 ? description.slice(0, metadataIndex) : ""
+  ).trim();
+  const summary = String(event.summary || "").trim();
+  const fallback = activityDescription || summary;
+
+  if (!fallback) return null;
+
+  return {
+    cowId: cowMatch[2].trim().toUpperCase(),
+    type,
+    description: fallback.slice(0, 300),
+    scheduledFor: start,
+  };
+}
+
+async function listUpcomingEvents() {
+  const auth = await getAuthorizedClient({ service: "calendar" });
+  const calendar = google.calendar({ version: "v3", auth });
+
+  try {
+    const response = await calendar.events.list({
+      calendarId: await getCalendarId(),
+      timeMin: new Date().toISOString(),
+      singleEvents: true,
+      orderBy: "startTime",
+      maxResults: 250,
+    });
+
+    return response.data.items || [];
+  } catch (error) {
+    if (isDeadCredentialError(error)) {
+      await markConnectionInvalid();
+      throw integrationError(
+        "The Google connection expired or was revoked. Reconnect the Google account in System settings, then try again.",
+        "needs_reconnect",
+      );
+    }
+
+    if (isMissingScopeError(error)) {
+      throw integrationError(
+        "The saved Google connection is missing Calendar access. Reconnect the Google account in System settings and approve the requested permissions.",
+        "missing_scope",
+      );
+    }
+
+    throw error;
+  }
+}
+
+async function importUpcomingEvents({ status = "Pending", adminId } = {}) {
+  if (!["Pending", "Completed"].includes(status)) {
+    throw integrationError(
+      "Choose whether imported events should be Pending or Completed.",
+      "invalid_status",
+    );
+  }
+
+  if (!(await isEnabled())) {
+    throw integrationError(
+      "Google Calendar is turned off in system settings.",
+      "disabled",
+    );
+  }
+
+  const events = await listUpcomingEvents();
+  const matched = [];
+
+  for (const event of events) {
+    if (event.status === "cancelled" || !event.id) continue;
+
+    const parsed = parseEdtspEvent(event);
+
+    if (parsed) matched.push({ event, ...parsed });
+  }
+
+  const eventIds = [...new Set(matched.map((item) => item.event.id))];
+  const cowIds = [...new Set(matched.map((item) => item.cowId))];
+  const [existingIds, cows] = await Promise.all([
+    eventIds.length
+      ? MaintenanceActivity.distinct("googleCalendarEventId", {
+          googleCalendarEventId: { $in: eventIds },
+        })
+      : [],
+    cowIds.length
+      ? Cow.find({ cowId: { $in: cowIds } })
+          .select("cowId assignedTrainee")
+          .lean()
+      : [],
+  ]);
+  const alreadyLinked = new Set(existingIds.filter(Boolean));
+  const cowMap = new Map(
+    cows.map((cow) => [String(cow.cowId).toUpperCase(), cow]),
+  );
+
+  let imported = 0;
+  let alreadyImported = 0;
+  let skipped = 0;
+
+  for (const item of matched) {
+    if (alreadyLinked.has(item.event.id)) {
+      alreadyImported += 1;
+      continue;
+    }
+
+    const cow = cowMap.get(item.cowId);
+
+    if (!cow) {
+      skipped += 1;
+      continue;
+    }
+
+    try {
+      await MaintenanceActivity.create({
+        cow: cow._id,
+        type: item.type,
+        description: item.description,
+        scheduledFor: item.scheduledFor,
+        assignedTrainee: cow.assignedTrainee || null,
+        status,
+        completedAt: status === "Completed" ? new Date() : null,
+        recordedBy: adminId || null,
+        googleCalendarEventId: item.event.id,
+        googleCalendarEventLink: item.event.htmlLink || null,
+        calendarSyncedAt: new Date(),
+      });
+
+      alreadyLinked.add(item.event.id);
+      imported += 1;
+    } catch (error) {
+      console.error("Google Calendar import row error:", error.message);
+      skipped += 1;
+    }
+  }
+
+  return {
+    scanned: events.length,
+    matched: matched.length,
+    imported,
+    alreadyImported,
+    skipped,
+    ignored: events.length - matched.length,
+  };
+}
+
 // Adds events to pending activities that were scheduled before the calendar was
 // connected, or while a sync was failing.
 async function syncPendingActivities() {
@@ -204,6 +371,9 @@ module.exports = {
   buildAuthUrl,
   exchangeCode,
   createEventForActivity,
+  listUpcomingEvents,
+  importUpcomingEvents,
+  parseEdtspEvent,
   syncPendingActivities,
   disconnect,
   signState,

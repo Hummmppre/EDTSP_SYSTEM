@@ -4,6 +4,7 @@ const {
     buildAuthUrl,
     exchangeCode,
     syncPendingActivities,
+    importUpcomingEvents,
     disconnect,
     signState,
     verifyState
@@ -324,6 +325,60 @@ const disconnectCalendar = async (req, res) => {
     }
 };
 
+const importActivities = async (req, res) => {
+    try {
+        const result = await importUpcomingEvents({
+            status: req.body && req.body.status,
+            adminId: req.user.id
+        });
+        const importedLabel =
+            result.imported === 1
+                ? "1 upcoming event was imported"
+                : `${result.imported} upcoming events were imported`;
+        const skipped = result.skipped
+            ? ` ${result.skipped} could not be matched to a cow.`
+            : "";
+        const already = result.alreadyImported
+            ? ` ${result.alreadyImported} were already linked.`
+            : "";
+
+        return res.status(200).json({
+            success: true,
+            message: `${importedLabel}.${skipped}${already}`.trim(),
+            ...result
+        });
+    } catch (error) {
+        if (error.code === "invalid_status") {
+            return res.status(400).json({
+                success: false,
+                code: error.code,
+                message: error.message
+            });
+        }
+
+        if (
+            error.code === "disabled" ||
+            error.code === "not_configured" ||
+            error.code === "not_connected" ||
+            error.code === "needs_reconnect" ||
+            error.code === "missing_scope"
+        ) {
+            return res.status(409).json({
+                success: false,
+                code: error.code,
+                message: error.message
+            });
+        }
+
+        console.error("Google Calendar import error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to import upcoming Google Calendar events."
+        });
+    }
+};
+
 const syncActivities = async (req, res) => {
     try {
         const result = await syncPendingActivities();
@@ -364,5 +419,6 @@ module.exports = {
     getConnectUrl,
     handleCallback,
     disconnectCalendar,
-    syncActivities
+    syncActivities,
+    importActivities
 };

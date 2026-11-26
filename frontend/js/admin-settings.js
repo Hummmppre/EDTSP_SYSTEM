@@ -19,7 +19,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const googleSheetsConnectBtn = document.getElementById(
     "googleSheetsConnectBtn",
   );
+  const googleSheetsDisconnectBtn = document.getElementById(
+    "googleSheetsDisconnectBtn",
+  );
   const settingsMessage = document.getElementById("settingsMessage");
+  const encryptionNotice = document.getElementById(
+    "integrationEncryptionNotice",
+  );
 
   const token =
     localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
@@ -36,11 +42,18 @@ document.addEventListener("DOMContentLoaded", () => {
   // Shared Google connection status, including per-service authorization.
   let googleStatus = null;
 
+  // Saving requires INTEGRATION_ENCRYPTION_KEY; the API reports whether it is set.
+  let encryptionConfigured = true;
+
   function showMessage(message, isError = false) {
     if (!settingsMessage) return;
 
     settingsMessage.textContent = message;
     settingsMessage.style.color = isError ? "#dc2626" : "#16803c";
+  }
+
+  function renderEncryptionNotice() {
+    if (encryptionNotice) encryptionNotice.hidden = encryptionConfigured;
   }
 
   function statusText(label, status) {
@@ -107,6 +120,11 @@ document.addEventListener("DOMContentLoaded", () => {
         !configured || !googleStatus.accountConnected;
     }
 
+    if (googleSheetsDisconnectBtn) {
+      googleSheetsDisconnectBtn.hidden =
+        !configured || !googleStatus.accountConnected;
+    }
+
     renderGoogleToken("google-calendar");
     renderGoogleToken("google-sheets");
   }
@@ -149,6 +167,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (googleSheetsConnectBtn) googleSheetsConnectBtn.hidden = true;
       if (googleCalendarDisconnectBtn) {
         googleCalendarDisconnectBtn.hidden = true;
+      }
+      if (googleSheetsDisconnectBtn) {
+        googleSheetsDisconnectBtn.hidden = true;
       }
     }
   }
@@ -212,6 +233,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!response.ok) {
         throw new Error(data.message || "Failed to load settings.");
       }
+
+      encryptionConfigured = data.encryptionConfigured !== false;
+      renderEncryptionNotice();
 
       savedSettings = {
         googleAuthEnabled: Boolean(data.settings.googleAuthEnabled),
@@ -377,47 +401,58 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 
+  const DISCONNECT_MESSAGES = {
+    calendar:
+      "Disconnect this Google account? Calendar events stop immediately, and Sheets exports stop too, until an account is reconnected.",
+    sheets:
+      "Disconnect this Google account? Sheets exports stop immediately, and calendar events stop too, until an account is reconnected.",
+  };
+
+  async function disconnectGoogleAccount(button, service) {
+    if (!window.confirm(DISCONNECT_MESSAGES[service])) return;
+
+    const originalLabel = button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Disconnecting…";
+
+    try {
+      const response = await fetch(`${CALENDAR_API_URL}/disconnect`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Unable to disconnect the Google account.",
+        );
+      }
+
+      showMessage(data.message);
+      await loadGoogleStatus();
+    } catch (error) {
+      console.error("Google disconnect error:", error);
+      showMessage(error.message, true);
+    } finally {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
+  }
+
   if (googleCalendarDisconnectBtn) {
-    googleCalendarDisconnectBtn.addEventListener("click", async () => {
-      if (
-        !window.confirm(
-          "Disconnect this Google account? Calendar events and Sheets exports will stop until an account is reconnected.",
-        )
-      ) {
-        return;
-      }
+    googleCalendarDisconnectBtn.addEventListener("click", () =>
+      disconnectGoogleAccount(googleCalendarDisconnectBtn, "calendar"),
+    );
+  }
 
-      const originalLabel = googleCalendarDisconnectBtn.textContent;
-
-      googleCalendarDisconnectBtn.disabled = true;
-      googleCalendarDisconnectBtn.textContent = "Disconnecting…";
-
-      try {
-        const response = await fetch(`${CALENDAR_API_URL}/disconnect`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            data.message || "Unable to disconnect the Google account.",
-          );
-        }
-
-        showMessage(data.message);
-        await loadGoogleStatus();
-      } catch (error) {
-        console.error("Google disconnect error:", error);
-        showMessage(error.message, true);
-      } finally {
-        googleCalendarDisconnectBtn.disabled = false;
-        googleCalendarDisconnectBtn.textContent = originalLabel;
-      }
-    });
+  if (googleSheetsDisconnectBtn) {
+    googleSheetsDisconnectBtn.addEventListener("click", () =>
+      disconnectGoogleAccount(googleSheetsDisconnectBtn, "sheets"),
+    );
   }
 
   /* ---------- Integration credentials ---------- */
@@ -441,20 +476,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const clearCancel = document.getElementById("integrationClearCancel");
   const clearClose = document.getElementById("integrationClearClose");
 
-  const auditToggle = document.getElementById("integrationAuditToggle");
-  const auditBody = document.getElementById("integrationAuditBody");
-  const auditRows = document.getElementById("integrationAuditRows");
-  const auditEmpty = document.getElementById("integrationAuditEmpty");
-  const auditError = document.getElementById("integrationAuditError");
-  const auditMore = document.getElementById("integrationAuditMore");
-  const auditRetry = document.getElementById("integrationAuditRetry");
-  const auditState = {
-    loaded: false,
-    loading: false,
-    entries: [],
-    nextBefore: null,
-  };
-
   function getState(card) {
     return integrationState.get(card);
   }
@@ -475,7 +496,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const days = Math.round(hours / 24);
 
-    if (Math.abs(days) < 30) return `${days} day${Math.abs(days) === 1 ? "" : "s"} ago`;
+    if (Math.abs(days) < 30)
+      return `${days} day${Math.abs(days) === 1 ? "" : "s"} ago`;
 
     return new Date(value).toLocaleDateString();
   }
@@ -613,7 +635,8 @@ document.addEventListener("DOMContentLoaded", () => {
         text = `Last check failed ${at}. ${last.message || ""}`.trim();
         statusState = "invalid";
       } else if (last.state === "awaiting_connection") {
-        text = "Awaiting Google connection. Connect Google to finish validation.";
+        text =
+          "Awaiting Google connection. Connect Google to finish validation.";
         statusState = "awaiting";
       } else if (last.state === "unreadable_credential") {
         text = "Saved credential could not be read. Re-enter it or clear it.";
@@ -746,7 +769,8 @@ document.addEventListener("DOMContentLoaded", () => {
       input.type = input.dataset.fieldType === "text" ? "text" : "password";
 
       const control = input.closest(".integration-field__control");
-      const toggle = control && control.querySelector("[data-toggle-visibility]");
+      const toggle =
+        control && control.querySelector("[data-toggle-visibility]");
 
       if (toggle) {
         toggle.textContent = "Show";
@@ -779,7 +803,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (scopes) {
-      const granted = service && Array.isArray(service.scopes) ? service.scopes : [];
+      const granted =
+        service && Array.isArray(service.scopes) ? service.scopes : [];
 
       scopes.textContent = granted.length
         ? granted.map((scope) => String(scope).split("/").pop()).join(" · ")
@@ -840,6 +865,17 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    if (error.code === "encryption_not_configured") {
+      encryptionConfigured = false;
+      renderEncryptionNotice();
+      showCardError(card, {
+        ...error,
+        message:
+          "Server encryption is not configured, so nothing was saved. Add a 32-byte INTEGRATION_ENCRYPTION_KEY to backend/.env, restart the backend, then try again. Testing credentials still works.",
+      });
+      return;
+    }
+
     if (error.status === 429) {
       const state = getState(card);
 
@@ -881,11 +917,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       state.localResult = result.data;
-      await refreshAuditIfLoaded();
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
-        message: "The server could not be reached. Check your connection and try again.",
+        message:
+          "The server could not be reached. Check your connection and try again.",
       });
     } finally {
       setCardBusy(card, null);
@@ -910,7 +946,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!result.ok) {
         applyRequestError(
           card,
-          collectError(result, "The integration credential could not be saved."),
+          collectError(
+            result,
+            "The integration credential could not be saved.",
+          ),
         );
         return;
       }
@@ -918,11 +957,11 @@ document.addEventListener("DOMContentLoaded", () => {
       clearFields(card);
       applyMetadata(card, result.data.integration);
       state.dirty = false;
-      await refreshAuditIfLoaded();
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
-        message: "The server could not be reached. Check your connection and try again.",
+        message:
+          "The server could not be reached. Check your connection and try again.",
       });
     } finally {
       setCardBusy(card, null);
@@ -976,7 +1015,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!result.ok) {
         applyRequestError(
           card,
-          collectError(result, "The integration credential could not be cleared."),
+          collectError(
+            result,
+            "The integration credential could not be cleared.",
+          ),
         );
         return;
       }
@@ -991,12 +1033,11 @@ document.addEventListener("DOMContentLoaded", () => {
           if (target) target.dirty = false;
         },
       );
-
-      await refreshAuditIfLoaded();
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
-        message: "The server could not be reached. Check your connection and try again.",
+        message:
+          "The server could not be reached. Check your connection and try again.",
       });
     } finally {
       setCardBusy(card, null);
@@ -1089,119 +1130,113 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  function auditActionLabel(action) {
-    return action === "test"
-      ? "Tested"
-      : action === "save"
-        ? "Saved"
-        : action === "clear"
-          ? "Cleared"
-          : action;
-  }
+  function setupCollapsibleCards() {
+    const cards = Array.from(document.querySelectorAll("[data-integration]"));
+    let scrollRequest = 0;
 
-  function renderAudit() {
-    if (!auditRows) return;
+    function prefersReducedMotion() {
+      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
 
-    auditRows.textContent = "";
+    function setExpanded(card, expanded) {
+      const trigger = card.querySelector("[data-card-trigger]");
+      const body = card.querySelector("[data-card-body]");
 
-    auditState.entries.forEach((entry) => {
-      const row = document.createElement("tr");
+      if (!trigger || !body) return;
 
-      [
-        new Date(entry.createdAt).toLocaleString(),
-        INTEGRATION_LABELS[entry.integration] || entry.integration,
-        auditActionLabel(entry.action),
-        `${entry.outcome === "success" ? "Success" : "Failure"} · ${entry.code}`,
-        entry.adminEmail || "unknown",
-        entry.ip || "—",
-      ].forEach((value) => {
-        const cell = document.createElement("td");
+      trigger.setAttribute("aria-expanded", String(expanded));
+      card.classList.toggle("is-collapsed", !expanded);
+      body.inert = !expanded;
+    }
 
-        cell.textContent = value;
-        row.appendChild(cell);
+    function scrollCardToStart(card) {
+      card.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+
+    // A card above the opened one shifts up while collapsing, so measure the
+    // final position only once that collapse has finished.
+    function scheduleCardScroll(card, closingBody) {
+      const request = (scrollRequest += 1);
+
+      function run() {
+        if (request === scrollRequest) scrollCardToStart(card);
+      }
+
+      if (!closingBody || prefersReducedMotion()) {
+        run();
+        return;
+      }
+
+      let finished = false;
+
+      function finish() {
+        if (finished) return;
+        finished = true;
+        closingBody.removeEventListener("transitionend", onTransitionEnd);
+        run();
+      }
+
+      function onTransitionEnd(event) {
+        if (
+          event.target === closingBody &&
+          event.propertyName === "grid-template-rows"
+        ) {
+          finish();
+        }
+      }
+
+      closingBody.addEventListener("transitionend", onTransitionEnd);
+      window.setTimeout(finish, 320);
+    }
+
+    cards.forEach((card) => {
+      const trigger = card.querySelector("[data-card-trigger]");
+
+      if (!trigger) return;
+
+      trigger.addEventListener("click", () => {
+        const isOpen = trigger.getAttribute("aria-expanded") === "true";
+        let closingBody = null;
+
+        // Single-open accordion: expanding a card closes every other card.
+        if (!isOpen) {
+          cards.forEach((other) => {
+            if (other === card) return;
+
+            const collapsesAbove =
+              !other.classList.contains("is-collapsed") &&
+              other.getBoundingClientRect().top <
+                card.getBoundingClientRect().top;
+
+            if (collapsesAbove) {
+              closingBody = other.querySelector("[data-card-body]");
+            }
+
+            setExpanded(other, false);
+          });
+        }
+
+        setExpanded(card, !isOpen);
+
+        if (isOpen) {
+          // Closed on request: drop any scroll still waiting on a collapse.
+          scrollRequest += 1;
+          return;
+        }
+
+        scheduleCardScroll(card, closingBody);
       });
 
-      auditRows.appendChild(row);
+      // Every card starts collapsed; the markup carries the same state.
+      setExpanded(card, false);
     });
-
-    if (auditEmpty) {
-      auditEmpty.hidden = !(
-        auditState.loaded && auditState.entries.length === 0
-      );
-    }
-    if (auditMore) {
-      auditMore.hidden = !auditState.nextBefore;
-      auditMore.disabled = auditState.loading;
-    }
-  }
-
-  async function loadAudit({ reset = false } = {}) {
-    if (!auditBody || auditState.loading) return;
-
-    auditState.loading = true;
-
-    if (auditError) {
-      auditError.hidden = true;
-      auditError.textContent = "";
-    }
-    if (auditRetry) auditRetry.hidden = true;
-
-    try {
-      const before =
-        !reset && auditState.nextBefore
-          ? `&before=${encodeURIComponent(auditState.nextBefore)}`
-          : "";
-      const result = await integrationFetch(
-        `/integrations/audit?limit=20${before}`,
-      );
-
-      if (!result.ok) {
-        throw collectError(result, "Activity could not be loaded.");
-      }
-
-      auditState.entries = reset
-        ? result.data.entries || []
-        : auditState.entries.concat(result.data.entries || []);
-      auditState.nextBefore = result.data.nextBefore || null;
-      auditState.loaded = true;
-      renderAudit();
-    } catch (error) {
-      if (auditError) {
-        auditError.textContent = error.message || "Activity could not be loaded.";
-        auditError.hidden = false;
-      }
-      if (auditRetry) auditRetry.hidden = false;
-    } finally {
-      auditState.loading = false;
-      if (auditMore) auditMore.disabled = false;
-    }
-  }
-
-  async function refreshAuditIfLoaded() {
-    if (auditState.loaded) await loadAudit({ reset: true });
   }
 
   setupIntegrationCards();
-
-  if (auditToggle && auditBody) {
-    auditToggle.addEventListener("click", () => {
-      const open = auditBody.hidden;
-
-      auditBody.hidden = !open;
-      auditToggle.setAttribute("aria-expanded", String(open));
-      auditToggle.textContent = open ? "Hide activity" : "Show activity";
-
-      if (open && !auditState.loaded) loadAudit({ reset: true });
-    });
-  }
-
-  if (auditMore) {
-    auditMore.addEventListener("click", () => loadAudit());
-  }
-
-  if (auditRetry) {
-    auditRetry.addEventListener("click", () => loadAudit({ reset: true }));
-  }
+  setupCollapsibleCards();
 
   if (clearConfirm) {
     clearConfirm.addEventListener("click", () => {

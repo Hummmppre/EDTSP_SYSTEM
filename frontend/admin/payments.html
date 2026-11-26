@@ -113,6 +113,14 @@
             </svg>
             <span>Cow maintenance</span>
           </a>
+
+          <a class="nav__link" href="audit-log.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" />
+              <path d="M9 9h6M9 13h6M9 17h3" />
+            </svg>
+            <span>Audit log</span>
+          </a>
         </nav>
 
         <p class="sidebar__foot">
@@ -483,11 +491,29 @@
 
         <form class="modal-form" id="paymentForm" novalidate>
           <div class="form-grid">
+            <div class="field">
+              <label for="paymentProgram">Program</label>
+              <select id="paymentProgram" required>
+                <option value="">Select program</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="paymentBatch">Batch</label>
+              <select id="paymentBatch" required disabled>
+                <option value="">Select program first</option>
+              </select>
+            </div>
+
             <div class="field field--full">
               <label for="paymentTrainee">Trainee</label>
-              <select id="paymentTrainee" required>
-                <option value="">Select a trainee</option>
+              <select id="paymentTrainee" required disabled>
+                <option value="">Select a program and batch first</option>
               </select>
+              <p class="field__hint">
+                Only trainees with an approved application in the chosen
+                program and batch can be charged.
+              </p>
             </div>
 
             <div class="field">
@@ -499,6 +525,9 @@
                 step="0.01"
                 required
               />
+              <p class="field__hint" id="paymentAmountHint">
+                Choose a trainee to see the remaining balance.
+              </p>
             </div>
 
             <div class="field">
@@ -685,39 +714,41 @@
           </button>
         </div>
 
-        <dl class="facts" id="paymentDetailsFacts"></dl>
+        <div class="modal-form">
+          <dl class="facts" id="paymentDetailsFacts"></dl>
 
-        <p
-          class="state state--inline"
-          id="paymentDetailsError"
-          role="status"
-          hidden
-        ></p>
+          <p
+            class="state state--inline modal-form__section"
+            id="paymentDetailsError"
+            role="status"
+            hidden
+          ></p>
 
-        <div
-          class="table-wrap"
-          tabindex="0"
-          role="region"
-          aria-label="Payments for this account"
-        >
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th scope="col">Reference</th>
-                <th scope="col">Payment date</th>
-                <th scope="col">Method</th>
-                <th scope="col">Reference no.</th>
-                <th scope="col" class="num">Amount</th>
-                <th scope="col">Remarks</th>
-              </tr>
-            </thead>
-            <tbody id="paymentDetailsBody"></tbody>
-          </table>
+          <div
+            class="table-wrap modal-form__section"
+            tabindex="0"
+            role="region"
+            aria-label="Payments for this account"
+          >
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Reference</th>
+                  <th scope="col">Payment date</th>
+                  <th scope="col">Method</th>
+                  <th scope="col">Reference no.</th>
+                  <th scope="col" class="num">Amount</th>
+                  <th scope="col">Remarks</th>
+                </tr>
+              </thead>
+              <tbody id="paymentDetailsBody"></tbody>
+            </table>
+          </div>
+
+          <p class="empty-state" id="paymentDetailsEmpty" hidden>
+            No payments recorded for this account yet.
+          </p>
         </div>
-
-        <p class="empty-state" id="paymentDetailsEmpty" hidden>
-          No payments recorded for this account yet.
-        </p>
 
         <div class="modal-actions">
           <button
@@ -726,6 +757,99 @@
             id="closePaymentDetailsBtn"
           >
             Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transaction details -->
+    <div
+      class="admin-modal"
+      id="transactionDetailsModal"
+      data-portal-modal
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="transactionDetailsTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="transactionDetailsTitle">Transaction details</h2>
+            <p id="transactionDetailsSubtitle">Payment record</p>
+          </div>
+          <button
+            type="button"
+            class="modal-close"
+            id="closeTransactionDetails"
+            aria-label="Close dialog"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <dl class="facts" id="transactionDetailsFacts"></dl>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="btn btn--ghost"
+            id="closeTransactionDetailsBtn"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete payment confirmation -->
+    <div
+      class="admin-modal"
+      id="deletePaymentModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deletePaymentTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="deletePaymentTitle">Delete payment?</h2>
+            <p>This action cannot be undone.</p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeDeletePaymentModal"
+            type="button"
+            aria-label="Cancel deletion"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <p class="field__hint">
+            The payment
+            <strong id="deletePaymentName">this record</strong> will be
+            permanently deleted from the ledger. Account balances and collected
+            totals are recalculated immediately.
+          </p>
+
+          <p class="field__error" id="deletePaymentError" role="alert" hidden></p>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn--ghost" id="cancelDeletePayment" type="button">
+            Cancel
+          </button>
+          <button
+            class="btn btn--danger"
+            id="confirmDeletePayment"
+            type="button"
+          >
+            Confirm Delete
           </button>
         </div>
       </div>

@@ -11,8 +11,14 @@ const {
     createAssessment,
     getAllAssessments,
     getAllTrainees,
-    gradeAssessment
+    gradeAssessment,
+    deleteAssessment,
+    getAssessmentAttachment
 } = require("../controllers/assessmentAdminController");
+
+const {
+    receiveAssessmentAttachment
+} = require("../lib/documentUpload");
 
 const {
     protect,
@@ -28,14 +34,29 @@ router.get("/me", protect, traineeOnly, getMyAssessments);
 
 // ADMIN ROUTES
 router.get("/trainees", protect, adminOnly, getAllTrainees);
-router.post("/", apiWriteLimiter, protect, adminOnly, createAssessment);
+router.post(
+    "/",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    receiveAssessmentAttachment,
+    createAssessment
+);
 router.get("/", protect, adminOnly, getAllAssessments);
+router.get("/:id/attachment", protect, getAssessmentAttachment);
 router.put(
     "/:id/grade",
     apiWriteLimiter,
     protect,
     adminOnly,
     gradeAssessment
+);
+router.delete(
+    "/:id",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    deleteAssessment
 );
   
 

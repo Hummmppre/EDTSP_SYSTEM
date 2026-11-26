@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const { sendWelcomeEmail, sendPasswordResetEmail } = require("../lib/mailer");
 const { assignTraineeId } = require("../lib/traineeId");
+const { recordAdminLogin } = require("../lib/auditLog");
 const {
     clearLoginFailures,
     consumePasswordResetAttempt,
@@ -243,6 +244,11 @@ const login = async (req, res) => {
 
         await clearLoginFailures(user.email);
 
+        // Administrator sign-ins belong in the same trail as their edits.
+        if (user.role === "admin") {
+            recordAdminLogin(user, req).catch(() => {});
+        }
+
         return res.status(200).json({
             success: true,
             message: "Login successful!",
@@ -340,6 +346,10 @@ const googleLogin = async (req, res) => {
                 return null;
             })
             : null;
+
+        if (user.role === "admin") {
+            recordAdminLogin(user, req).catch(() => {});
+        }
 
         return res.status(200).json({
             success: true,

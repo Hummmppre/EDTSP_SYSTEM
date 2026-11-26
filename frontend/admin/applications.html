@@ -111,6 +111,14 @@
             </svg>
             <span>Cow maintenance</span>
           </a>
+
+          <a class="nav__link" href="audit-log.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" />
+              <path d="M9 9h6M9 13h6M9 17h3" />
+            </svg>
+            <span>Audit log</span>
+          </a>
         </nav>
 
         <p class="sidebar__foot">
@@ -390,13 +398,12 @@
                     <th scope="col">Program · Batch</th>
                     <th scope="col">Submitted</th>
                     <th scope="col">Status</th>
-                    <th scope="col">Action</th>
                   </tr>
                 </thead>
 
                 <tbody id="applicationRows">
                   <tr>
-                    <td colspan="5">
+                    <td colspan="4">
                       <div class="state" role="status">
                         <strong>Loading applications</strong>
                         <p>Fetching submitted training applications.</p>
@@ -522,6 +529,13 @@
         </div>
 
         <div class="modal-actions">
+          <button
+            class="btn btn--danger modal-actions__start"
+            id="deleteApplication"
+            type="button"
+          >
+            Delete
+          </button>
           <button class="btn btn--ghost" id="cancelDecision" type="button">
             Cancel
           </button>
@@ -531,6 +545,67 @@
         </div>
       </div>
     </div>
+
+    <div
+      class="admin-modal"
+      id="deleteApplicationModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deleteApplicationTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="deleteApplicationTitle">Delete application?</h2>
+            <p>This action cannot be undone.</p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeDeleteApplicationModal"
+            type="button"
+            aria-label="Cancel deletion"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <p class="field__hint">
+            The application record for
+            <strong id="deleteApplicationName">this applicant</strong> will be
+            permanently deleted from the system. Submitted answers, notes and
+            document links are removed with it.
+          </p>
+
+          <p
+            class="field__error"
+            id="deleteApplicationError"
+            role="alert"
+            hidden
+          ></p>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            class="btn btn--ghost"
+            id="cancelDeleteApplication"
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            class="btn btn--danger"
+            id="confirmDeleteApplication"
+            type="button"
+          >
+            Confirm Delete
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div
       class="admin-modal"
       id="adminLogoutModal"

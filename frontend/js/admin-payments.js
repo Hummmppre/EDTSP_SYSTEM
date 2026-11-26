@@ -1,4 +1,5 @@
 const PAYMENTS_API_URL = "http://localhost:5000/api/admin/payments";
+const PAYMENT_TRAINEES_API_URL = `${PAYMENTS_API_URL}/trainees`;
 const PAYMENT_METHODS_REQUIRING_REFERENCE = ["GCash", "Bank Transfer"];
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -17,6 +18,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const feedback = document.getElementById("paymentFeedback");
     const transactionBody = document.getElementById("transactionTableBody");
     const transactionCount = document.getElementById("transactionCount");
+
+    const transactionModal = document.getElementById("transactionDetailsModal");
+    const transactionSubtitle = document.getElementById(
+        "transactionDetailsSubtitle"
+    );
+    const transactionFacts = document.getElementById("transactionDetailsFacts");
 
     const detailsModal = document.getElementById("paymentDetailsModal");
     const detailsSubtitle = document.getElementById("paymentDetailsSubtitle");
@@ -37,7 +44,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const refreshPaymentRecord = document.getElementById("refreshPaymentRecord");
     const realtime = window.EDTSPRealtime;
 
+    const deleteModal = document.getElementById("deletePaymentModal");
+    const deleteName = document.getElementById("deletePaymentName");
+    const deleteError = document.getElementById("deletePaymentError");
+    const confirmDeleteBtn = document.getElementById("confirmDeletePayment");
+    const cancelDeleteBtn = document.getElementById("cancelDeletePayment");
+    const closeDeleteBtn = document.getElementById("closeDeletePaymentModal");
+
     let editingPayment = null;
+    let deletingPayment = null;
 
     const STATUS_CLASSES = {
         "Fully Paid": "completed",
@@ -46,6 +61,11 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     let accounts = [];
+
+    // Accounts a new payment may be recorded against, with the balance left
+    // under each one so an amount can never exceed the program fee.
+    const assignableAccountIds = new Set();
+    const traineeBalanceById = new Map();
 
     function authHeaders(extra = {}) {
         return {
@@ -131,7 +151,6 @@ document.addEventListener("DOMContentLoaded", () => {
             renderSummary(data.summary || {});
             renderAccounts(accounts);
             renderTransactions(data.transactions || []);
-            populateTraineeOptions(accounts);
 
             return data.transactions || [];
 
@@ -142,7 +161,6 @@ document.addEventListener("DOMContentLoaded", () => {
             renderSummary({});
             renderAccounts([]);
             renderTransactions([]);
-            populateTraineeOptions([]);
             setFeedback(
                 error.message || "Unable to load payment records. Please try again.",
                 true
@@ -337,23 +355,84 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             const actionCell = document.createElement("td");
-            const editButton = document.createElement("button");
+            const viewButton = document.createElement("button");
 
-            editButton.type = "button";
-            editButton.className = "row-action";
-            editButton.textContent = "Edit";
-            editButton.setAttribute(
+            viewButton.type = "button";
+            viewButton.className = "row-action";
+            viewButton.textContent = "View";
+            viewButton.setAttribute(
                 "aria-label",
-                `Edit payment ${transaction.receiptNumber}`
+                `View payment ${transaction.receiptNumber}`
             );
-            editButton.addEventListener("click", () => openEditPayment(transaction));
+            viewButton.addEventListener("click", () =>
+                openTransactionDetails(transaction)
+            );
 
-            actionCell.appendChild(editButton);
+            actionCell.appendChild(viewButton);
             row.appendChild(actionCell);
 
             transactionBody.appendChild(row);
         });
     }
+
+    function openTransactionDetails(transaction) {
+        transactionSubtitle.textContent =
+            `${transaction.traineeName} — ${transaction.receiptNumber}`;
+        transactionFacts.innerHTML = "";
+
+        const facts = [
+            ["Transaction ID", transaction.receiptNumber],
+            ["Trainee", transaction.traineeName],
+            ["Trainee ID", transaction.traineeId || "—"],
+            ["Program", transaction.programName || "—"],
+            ["Amount", money(transaction.amount)],
+            ["Method", transaction.method],
+            ["Payment date", formatDate(transaction.paymentDate)],
+            ["Reference number", transaction.referenceNumber || "—"],
+            ["Remarks", transaction.remarks || "—"]
+        ];
+
+        facts.forEach(([label, value]) => {
+            const wrapper = document.createElement("div");
+            const term = document.createElement("dt");
+            const description = document.createElement("dd");
+
+            term.textContent = label;
+            description.textContent = value;
+            wrapper.appendChild(term);
+            wrapper.appendChild(description);
+            transactionFacts.appendChild(wrapper);
+        });
+
+        transactionModal.classList.add("show");
+    }
+
+    const closeTransactionDetailsBtn = document.getElementById(
+        "closeTransactionDetails"
+    );
+    const closeTransactionDetailsAction = document.getElementById(
+        "closeTransactionDetailsBtn"
+    );
+    const closeTransactionDetails = () =>
+        transactionModal.classList.remove("show");
+
+    if (closeTransactionDetailsBtn) {
+        closeTransactionDetailsBtn.addEventListener(
+            "click",
+            closeTransactionDetails
+        );
+    }
+
+    if (closeTransactionDetailsAction) {
+        closeTransactionDetailsAction.addEventListener(
+            "click",
+            closeTransactionDetails
+        );
+    }
+
+    transactionModal.addEventListener("click", event => {
+        if (event.target === transactionModal) closeTransactionDetails();
+    });
 
     // ---------- Search + filter ----------
 
@@ -386,36 +465,248 @@ document.addEventListener("DOMContentLoaded", () => {
             .slice(0, 10);
     }
 
-    function populateTraineeOptions(list) {
-        if (!form) return;
+    // Trainees with an approved application, supplied by the server so the
+    // program and batch lists only ever contain chargeable trainees.
+    let assignableTrainees = [];
 
-        const select = document.getElementById("paymentTrainee");
+    function option(value, label) {
+        const element = document.createElement("option");
+
+        element.value = value;
+        element.textContent = label;
+
+        return element;
+    }
+
+    function resetTraineeSelection() {
+        const programSelect = document.getElementById("paymentProgram");
+        const batchSelect = document.getElementById("paymentBatch");
+        const traineeSelect = document.getElementById("paymentTrainee");
+
+        if (!programSelect || !batchSelect || !traineeSelect) return;
+
+        assignableTrainees = [];
+        assignableAccountIds.clear();
+        traineeBalanceById.clear();
+
+        programSelect.innerHTML = "";
+        programSelect.appendChild(option("", "Select program"));
+        programSelect.disabled = false;
+
+        batchSelect.innerHTML = "";
+        batchSelect.appendChild(option("", "Select program first"));
+        batchSelect.disabled = true;
+
+        traineeSelect.innerHTML = "";
+        traineeSelect.appendChild(option("", "Select a program and batch first"));
+        traineeSelect.disabled = true;
+
+        updateAmountLimit();
+    }
+
+    function fillProgramOptions() {
+        const select = document.getElementById("paymentProgram");
 
         if (!select) return;
 
-        select.innerHTML = "";
+        const programs = new Map();
 
-        const placeholder = document.createElement("option");
-
-        placeholder.value = "";
-        placeholder.textContent = list.length
-            ? "Select a trainee account"
-            : "No enrolled trainee accounts";
-        select.appendChild(placeholder);
-
-        list.forEach(account => {
-            const option = document.createElement("option");
-            const idLabel = account.traineeId || "no ID";
-
-            option.value = account.id;
-            option.textContent =
-                `${account.fullName} — ${account.programName || "Program unavailable"} ` +
-                `(${idLabel}) · ${money(account.balance)} left`;
-            select.appendChild(option);
+        assignableTrainees.forEach(trainee => {
+            if (trainee.programId && !programs.has(trainee.programId)) {
+                programs.set(
+                    trainee.programId,
+                    trainee.programName || "Program"
+                );
+            }
         });
+
+        select.innerHTML = "";
+        select.appendChild(
+            option(
+                "",
+                programs.size
+                    ? "Select program"
+                    : "No trainees with approved applications"
+            )
+        );
+
+        Array.from(programs.entries())
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .forEach(([id, name]) => select.appendChild(option(id, name)));
     }
 
-    function openPaymentModal() {
+    function fillBatchOptions() {
+        const programSelect = document.getElementById("paymentProgram");
+        const batchSelect = document.getElementById("paymentBatch");
+        const traineeSelect = document.getElementById("paymentTrainee");
+
+        if (!programSelect || !batchSelect || !traineeSelect) return;
+
+        const programId = programSelect.value;
+        const batches = new Map();
+
+        assignableAccountIds.clear();
+        traineeBalanceById.clear();
+
+        traineeSelect.innerHTML = "";
+        traineeSelect.appendChild(option("", "Select a batch first"));
+        traineeSelect.disabled = true;
+
+        batchSelect.innerHTML = "";
+        batchSelect.disabled = !programId;
+
+        if (!programId) {
+            batchSelect.appendChild(option("", "Select program first"));
+            updateAmountLimit();
+            return;
+        }
+
+        assignableTrainees
+            .filter(
+                trainee => trainee.programId === programId && trainee.batchId
+            )
+            .forEach(trainee => {
+                if (!batches.has(trainee.batchId)) {
+                    batches.set(trainee.batchId, trainee.batchLabel || "Batch");
+                }
+            });
+
+        batchSelect.appendChild(
+            option(
+                "",
+                batches.size ? "Select batch" : "No batches with approved trainees"
+            )
+        );
+
+        Array.from(batches.entries())
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .forEach(([id, label]) => batchSelect.appendChild(option(id, label)));
+
+        updateAmountLimit();
+    }
+
+    function populateTraineeOptions() {
+        const programSelect = document.getElementById("paymentProgram");
+        const batchSelect = document.getElementById("paymentBatch");
+        const traineeSelect = document.getElementById("paymentTrainee");
+
+        if (!programSelect || !batchSelect || !traineeSelect) return;
+
+        const programId = programSelect.value;
+        const batchId = batchSelect.value;
+
+        assignableAccountIds.clear();
+        traineeBalanceById.clear();
+        traineeSelect.innerHTML = "";
+
+        if (!programId || !batchId) {
+            traineeSelect.appendChild(option("", "Select a program and batch first"));
+            traineeSelect.disabled = true;
+            return;
+        }
+
+        const matches = assignableTrainees.filter(
+            trainee =>
+                trainee.programId === programId && trainee.batchId === batchId
+        );
+
+        traineeSelect.appendChild(
+            option(
+                "",
+                matches.length
+                    ? "Select a trainee"
+                    : "No trainees with an approved application in this batch"
+            )
+        );
+        traineeSelect.disabled = matches.length === 0;
+
+        matches.forEach(trainee => {
+            const idLabel = trainee.traineeId || "no ID";
+
+            assignableAccountIds.add(trainee.id);
+            traineeBalanceById.set(trainee.id, trainee.balance);
+
+            traineeSelect.appendChild(
+                option(
+                    trainee.id,
+                    `${trainee.fullName} (${idLabel}) · ${money(trainee.balance)} left`
+                )
+            );
+        });
+
+        updateAmountLimit();
+    }
+
+    // Keep the amount field tied to the selected account's remaining fee.
+    function updateAmountLimit() {
+        const traineeSelect = document.getElementById("paymentTrainee");
+        const amountInput = document.getElementById("paymentAmount");
+        const amountHint = document.getElementById("paymentAmountHint");
+
+        if (!traineeSelect || !amountInput) return;
+
+        const balance = traineeBalanceById.get(traineeSelect.value);
+
+        if (balance === undefined) {
+            amountInput.removeAttribute("max");
+
+            if (amountHint) {
+                amountHint.textContent =
+                    "Choose a trainee to see the remaining balance.";
+            }
+
+            return;
+        }
+
+        amountInput.max = String(balance);
+
+        if (amountHint) {
+            amountHint.textContent = `Remaining balance: ${money(balance)}`;
+        }
+    }
+
+    async function loadAssignableTrainees() {
+        const programSelect = document.getElementById("paymentProgram");
+
+        resetTraineeSelection();
+
+        if (programSelect) {
+            programSelect.innerHTML = "";
+            programSelect.appendChild(option("", "Loading trainees…"));
+            programSelect.disabled = true;
+        }
+
+        try {
+            const response = await fetch(PAYMENT_TRAINEES_API_URL, {
+                headers: authHeaders()
+            });
+
+            if (response.status === 401) {
+                handleUnauthorized();
+                return;
+            }
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || "Unable to load trainees.");
+            }
+
+            assignableTrainees = data.trainees || [];
+
+            if (programSelect) programSelect.disabled = false;
+
+            fillProgramOptions();
+
+        } catch (error) {
+            console.error("Assignable trainee load error:", error);
+            setFormError(
+                error.message || "Unable to load trainees for this payment."
+            );
+        }
+    }
+
+    async function openPaymentModal() {
         clearFieldErrors(form);
         setFormError("");
 
@@ -427,6 +718,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         modal.classList.add("show");
+
+        updateAmountLimit();
+
+        await loadAssignableTrainees();
     }
 
     function closePaymentModal() {
@@ -437,6 +732,23 @@ document.addEventListener("DOMContentLoaded", () => {
     if (closeBtn) closeBtn.addEventListener("click", closePaymentModal);
     if (cancelBtn) cancelBtn.addEventListener("click", closePaymentModal);
 
+    const programSelect = document.getElementById("paymentProgram");
+    const batchSelect = document.getElementById("paymentBatch");
+
+    if (programSelect) {
+        programSelect.addEventListener("change", fillBatchOptions);
+    }
+
+    if (batchSelect) {
+        batchSelect.addEventListener("change", populateTraineeOptions);
+    }
+
+    const traineeSelect = document.getElementById("paymentTrainee");
+
+    if (traineeSelect) {
+        traineeSelect.addEventListener("change", updateAmountLimit);
+    }
+
     modal.addEventListener("click", event => {
         if (event.target === modal) closePaymentModal();
     });
@@ -445,6 +757,8 @@ document.addEventListener("DOMContentLoaded", () => {
         event.preventDefault();
         setFormError("");
 
+        const program = document.getElementById("paymentProgram");
+        const batch = document.getElementById("paymentBatch");
         const trainee = document.getElementById("paymentTrainee");
         const amountInput = document.getElementById("paymentAmount");
         const dateInput = document.getElementById("paymentDate");
@@ -456,8 +770,27 @@ document.addEventListener("DOMContentLoaded", () => {
         const method = methodInput.value;
         const reference = referenceInput.value.trim();
 
-        [trainee, amountInput, dateInput, methodInput, referenceInput]
-            .forEach(field => setFieldError(field, ""));
+        [
+            program,
+            batch,
+            trainee,
+            amountInput,
+            dateInput,
+            methodInput,
+            referenceInput
+        ].forEach(field => setFieldError(field, ""));
+
+        if (!program || !program.value) {
+            setFieldError(program, "Choose the program first.");
+            program.focus();
+            return;
+        }
+
+        if (!batch || !batch.value) {
+            setFieldError(batch, "Choose the batch for this program.");
+            batch.focus();
+            return;
+        }
 
         if (!trainee.value) {
             setFieldError(trainee, "Choose a trainee account.");
@@ -465,8 +798,28 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        if (!assignableAccountIds.has(trainee.value)) {
+            setFieldError(
+                trainee,
+                "Only trainees with an approved application in the chosen program and batch can be charged."
+            );
+            trainee.focus();
+            return;
+        }
+
         if (!Number.isFinite(amount) || amount <= 0) {
             setFieldError(amountInput, "Enter a valid payment amount.");
+            amountInput.focus();
+            return;
+        }
+
+        const balance = traineeBalanceById.get(trainee.value);
+
+        if (balance !== undefined && amount > balance) {
+            setFieldError(
+                amountInput,
+                `Amount cannot exceed the remaining balance of ${money(balance)}.`
+            );
             amountInput.focus();
             return;
         }
@@ -639,6 +992,100 @@ document.addEventListener("DOMContentLoaded", () => {
     if (refreshPaymentRecord) {
         refreshPaymentRecord.addEventListener("click", refreshEditingPayment);
     }
+
+    // ---------- Delete payment ----------
+
+    function openDeletePayment(transaction) {
+        deletingPayment = transaction;
+
+        deleteName.textContent =
+            `${transaction.receiptNumber} for ${transaction.traineeName} ` +
+            `(${money(transaction.amount)})` +
+            (transaction.programName ? ` — ${transaction.programName}` : "");
+
+        deleteError.textContent = "";
+        deleteError.hidden = true;
+        confirmDeleteBtn.disabled = false;
+        confirmDeleteBtn.textContent = "Confirm Delete";
+
+        deleteModal.classList.add("show");
+        cancelDeleteBtn.focus();
+    }
+
+    function closeDeletePayment() {
+        deleteModal.classList.remove("show");
+        deletingPayment = null;
+    }
+
+    async function deleteSelectedPayment() {
+        if (!deletingPayment) return;
+
+        deleteError.hidden = true;
+        confirmDeleteBtn.disabled = true;
+        confirmDeleteBtn.textContent = "Deleting…";
+
+        try {
+            const response = await fetch(
+                `${PAYMENTS_API_URL}/${deletingPayment.id}`,
+                {
+                    method: "DELETE",
+                    headers: authHeaders()
+                }
+            );
+
+            if (response.status === 401) {
+                handleUnauthorized();
+                return;
+            }
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || "Unable to delete this payment.");
+            }
+
+            closeDeletePayment();
+            await loadPayments();
+            setFeedback(data.message || "Payment deleted.");
+        } catch (error) {
+            console.error("Delete payment error:", error);
+
+            deleteError.textContent =
+                error.message || "Unable to delete this payment.";
+            deleteError.hidden = false;
+        } finally {
+            confirmDeleteBtn.disabled = false;
+            confirmDeleteBtn.textContent = "Confirm Delete";
+        }
+    }
+
+    if (confirmDeleteBtn) {
+        confirmDeleteBtn.addEventListener("click", deleteSelectedPayment);
+    }
+
+    if (cancelDeleteBtn) {
+        cancelDeleteBtn.addEventListener("click", closeDeletePayment);
+    }
+
+    if (closeDeleteBtn) {
+        closeDeleteBtn.addEventListener("click", closeDeletePayment);
+    }
+
+    if (deleteModal) {
+        deleteModal.addEventListener("click", event => {
+            if (event.target === deleteModal) closeDeletePayment();
+        });
+    }
+
+    document.addEventListener("keydown", event => {
+        if (
+            event.key === "Escape" &&
+            deleteModal &&
+            deleteModal.classList.contains("show")
+        ) {
+            closeDeletePayment();
+        }
+    });
 
     // Another administrator saved this payment first. The stale version stays
     // in the form, so saving still returns 409 until the record is refreshed.

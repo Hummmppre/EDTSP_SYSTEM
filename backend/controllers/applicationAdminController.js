@@ -18,6 +18,27 @@ const STATUSES = [
 
 const OPEN_STATUSES = ["Submitted", "Under review"];
 
+// A batch slot is only taken by an approved application, so the stored count is
+// always derived from them. Recounting (instead of subtracting one) also heals
+// counts that drifted before this rule was enforced.
+async function syncBatchFilledCount(batchId) {
+    if (!batchId) return;
+
+    try {
+        const approved = await TrainingApplication.countDocuments({
+            batch: batchId,
+            status: "Approved"
+        });
+
+        await Batch.updateOne(
+            { _id: batchId },
+            { $set: { filledCount: approved }, $inc: { __v: 1 } }
+        );
+    } catch (error) {
+        console.error("Batch filled count sync error:", error);
+    }
+}
+
 function escapeRegex(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -248,7 +269,10 @@ const decideApplication = async (req, res) => {
                 {
                     $set: {
                         program: application.program.name,
-                        enrollmentStatus: "Ongoing"
+                        enrollmentStatus: "Ongoing",
+                        // A trainee who reapplies and is approved returns to
+                        // the payment ledger with their history intact.
+                        paymentsHidden: false
                     },
                     $inc: { __v: 1 }
                 },
@@ -268,6 +292,10 @@ const decideApplication = async (req, res) => {
         application.openApplication = false;
 
         await application.save();
+
+        if (application.status === "Approved") {
+            await syncBatchFilledCount(application.batch);
+        }
 
         if (approvedProfile) {
             notifyRecordUpdated({
@@ -314,6 +342,95 @@ const decideApplication = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Unable to record this decision."
+        });
+    }
+};
+
+// ADMIN: Permanently remove an application record
+const deleteApplication = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({
+                success: false,
+                message: "Application not found."
+            });
+        }
+
+        const application = await TrainingApplication.findById(req.params.id);
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: "Application not found."
+            });
+        }
+
+        const deletedBatchId = application.batch;
+
+        await application.deleteOne();
+
+        // Removing an approved application frees its slot; the recount keeps the
+        // batch equal to the number of trainees still approved in it.
+        await syncBatchFilledCount(deletedBatchId);
+
+        // Every trainee picker (assessments, cow assignments, record payment)
+        // reads the profile's enrolment, not the application, so a deleted
+        // application must retire the enrolment. The paid account is also
+        // hidden from the payment ledger; the Payment documents stay for
+        // audit. A trainee with another approved application is untouched.
+        let profile = null;
+        let selectorWarning = null;
+
+        if (application.user) {
+            try {
+                const remainingApproved = await TrainingApplication.countDocuments({
+                    user: application.user,
+                    status: "Approved"
+                });
+
+                if (remainingApproved === 0) {
+                    profile = await TraineeProfile.findOneAndUpdate(
+                        { user: application.user },
+                        {
+                            $set: {
+                                enrollmentStatus: "Inactive",
+                                paymentsHidden: true
+                            },
+                            $inc: { __v: 1 }
+                        },
+                        { new: true, runValidators: true }
+                    );
+                }
+            } catch (retireError) {
+                console.error("Retire trainee after application delete error:", retireError);
+                selectorWarning =
+                    "The application was deleted, but this trainee could not be removed from the trainee lists. Set the enrolment status to Inactive in Trainees.";
+            }
+        }
+
+        if (profile) {
+            notifyRecordUpdated({
+                resource: "trainee",
+                id: String(profile.user),
+                version: profile.__v,
+                actorId: req.user && req.user.id
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: selectorWarning
+                ? `Application deleted. ${selectorWarning}`
+                : "Application deleted.",
+            id: String(application._id)
+        });
+
+    } catch (error) {
+        console.error("Delete application error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to delete this application."
         });
     }
 };
@@ -438,6 +555,7 @@ module.exports = {
     getPendingCount,
     getApplication,
     decideApplication,
+    deleteApplication,
     exportApplications,
     downloadApplicationDocument
 };

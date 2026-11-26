@@ -2,6 +2,7 @@ const express = require("express");
 
 const {
     listCows,
+    listAssignableTraineesForCows,
     createCow,
     updateCow,
     listActivities,
@@ -17,6 +18,12 @@ const { apiWriteLimiter } = require("../middleware/rateLimiters");
 const adminCowRoutes = express.Router();
 
 adminCowRoutes.get("/", protect, adminOnly, listCows);
+adminCowRoutes.get(
+    "/eligible-trainees",
+    protect,
+    adminOnly,
+    listAssignableTraineesForCows
+);
 adminCowRoutes.post("/", apiWriteLimiter, protect, adminOnly, createCow);
 adminCowRoutes.put(
     "/:cowId",

@@ -4,6 +4,7 @@ const Payment = require("../models/Payment");
 const Counter = require("../models/Counter");
 const {
     buildPaymentAccounts,
+    hiddenPaymentUserIds,
     roundMoney
 } = require("../lib/paymentAccounts");
 const {
@@ -28,6 +29,13 @@ async function nextReceiptNumber() {
     );
 
     return `PAY-${year}-${String(counter.seq).padStart(3, "0")}`;
+}
+
+function peso(value) {
+    return `₱${roundMoney(value).toLocaleString("en-PH", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    })}`;
 }
 
 function traineeIdMap(accounts) {
@@ -62,10 +70,25 @@ function toTransaction(payment, accounts) {
 // ADMIN: payment accounts, ledger totals, and the latest transactions
 const listPayments = async (req, res) => {
     try {
-        const { accounts, summary } = await buildPaymentAccounts();
+        const [{ accounts, summary }, hiddenUserIds] = await Promise.all([
+            buildPaymentAccounts(),
+            hiddenPaymentUserIds()
+        ]);
         const context = { traineeIdByUser: traineeIdMap(accounts) };
 
-        const payments = await Payment.find()
+        // Purged trainees keep their documents, but neither their account nor
+        // their transactions may show in the admin payment records.
+        const paymentFilter = hiddenUserIds.size
+            ? {
+                user: {
+                    $nin: Array.from(hiddenUserIds).map(
+                        id => new mongoose.Types.ObjectId(id)
+                    )
+                }
+            }
+            : {};
+
+        const payments = await Payment.find(paymentFilter)
             .populate("user", "firstName lastName")
             .populate("program", "name")
             .sort({ paymentDate: -1, createdAt: -1 })
@@ -85,6 +108,48 @@ const listPayments = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Unable to retrieve payment records."
+        });
+    }
+};
+
+// ADMIN: trainees who may be charged today. Only accounts with a running
+// enrolment in an open program and an approved application qualify, because
+// the record-payment flow picks a program and batch before the trainee.
+const listAssignableTrainees = async (req, res) => {
+    try {
+        const { accounts } = await buildPaymentAccounts();
+        const trainees = accounts
+            .filter(account =>
+                account.assignable &&
+                account.hasApprovedApplication &&
+                account.batchId
+            )
+            .map(account => ({
+                id: account.id,
+                applicationId: account.applicationId,
+                fullName: account.fullName,
+                traineeId: account.traineeId,
+                programId: account.programId,
+                programName: account.programName,
+                batchId: account.batchId,
+                batchLabel: account.batchLabel,
+                fee: account.fee,
+                amountPaid: account.amountPaid,
+                balance: account.balance
+            }));
+
+        return res.status(200).json({
+            success: true,
+            count: trainees.length,
+            trainees
+        });
+
+    } catch (error) {
+        console.error("Get assignable payment trainees error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to retrieve trainees for payment."
         });
     }
 };
@@ -182,12 +247,30 @@ const recordPayment = async (req, res) => {
             });
         }
 
+        // Money may only be recorded against a running enrolment of an open
+        // program, so a lapsed or finished trainee cannot be charged again.
+        if (!account.assignable) {
+            return res.status(400).json({
+                success: false,
+                message: "Payments can only be recorded for trainees currently enrolled in an active training program."
+            });
+        }
+
         const parsedAmount = roundMoney(amount);
 
         if (!Number.isFinite(parsedAmount) || parsedAmount < 0.01) {
             return res.status(400).json({
                 success: false,
                 message: "Enter a valid payment amount."
+            });
+        }
+
+        // A payment settles part of the program fee; it may never push the
+        // trainee's total above what the program costs.
+        if (parsedAmount > account.balance) {
+            return res.status(400).json({
+                success: false,
+                message: `Payment amount cannot exceed the remaining balance of ${peso(account.balance)}.`
             });
         }
 
@@ -387,6 +470,25 @@ const updatePayment = async (req, res) => {
             });
         }
 
+        // The stored amount is already counted in the balance, so add it back:
+        // an edit may use the remaining balance plus this payment's own value.
+        const { accounts } = await buildPaymentAccounts();
+        const account = accounts.find(
+            item =>
+                item.userId === String(existing.user) &&
+                item.programId === String(existing.program)
+        );
+        const maxAmount = account
+            ? roundMoney(account.balance + roundMoney(existing.amount))
+            : null;
+
+        if (maxAmount !== null && parsedAmount > maxAmount) {
+            return res.status(400).json({
+                success: false,
+                message: `Payment amount cannot exceed the remaining balance of ${peso(maxAmount)}.`
+            });
+        }
+
         const updated = await Payment.findOneAndUpdate(
             {
                 _id: existing._id,
@@ -449,6 +551,45 @@ const updatePayment = async (req, res) => {
     }
 };
 
+// ADMIN: Permanently remove a recorded payment from the ledger
+const deletePayment = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.paymentId)) {
+            return res.status(404).json({
+                success: false,
+                message: "Payment not found."
+            });
+        }
+
+        const payment = await Payment.findByIdAndDelete(req.params.paymentId);
+
+        if (!payment) {
+            return res.status(404).json({
+                success: false,
+                message: "Payment not found."
+            });
+        }
+
+        // Account balances and ledger totals are derived, so recompute them.
+        const { summary } = await buildPaymentAccounts();
+
+        return res.status(200).json({
+            success: true,
+            message: "Payment deleted.",
+            id: String(payment._id),
+            summary
+        });
+
+    } catch (error) {
+        console.error("Delete payment error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to delete this payment."
+        });
+    }
+};
+
 // A unique index race on receiptNumber is the only expected duplicate here.
 async function createPayment(values) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -467,7 +608,9 @@ async function createPayment(values) {
 
 module.exports = {
     listPayments,
+    listAssignableTrainees,
     getPaymentAccount,
     recordPayment,
-    updatePayment
+    updatePayment,
+    deletePayment
 };

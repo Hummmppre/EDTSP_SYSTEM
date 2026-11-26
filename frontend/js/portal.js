@@ -266,16 +266,48 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
     if (!shell || !sidebar) return;
 
     const mobileQuery = window.matchMedia("(max-width: 1080px)");
-    const COLLAPSE_KEY = "edtspSidebarCollapsed";
+
+    // The desktop sidebar starts expanded; the topbar toggle flips this and the
+    // choice survives navigation, so following a link never re-expands it.
+    const NAV_COLLAPSED_KEY = "edtspNavCollapsed";
+
+    function readRailCollapsed() {
+        try {
+            return window.localStorage.getItem(NAV_COLLAPSED_KEY) === "1";
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function saveRailCollapsed(collapsed) {
+        try {
+            window.localStorage.setItem(
+                NAV_COLLAPSED_KEY,
+                collapsed ? "1" : "0"
+            );
+        } catch (error) {
+            // Storage can be unavailable in private mode; the page state still works.
+        }
+    }
+
+    let railCollapsed = readRailCollapsed();
 
     function isMobile() {
         return mobileQuery.matches;
     }
 
-    function setExpanded(expanded) {
-        if (navToggle) {
-            navToggle.setAttribute("aria-expanded", String(expanded));
-        }
+    function syncNavToggle() {
+        if (!navToggle) return;
+
+        const expanded = isMobile()
+            ? shell.classList.contains("is-open")
+            : !shell.classList.contains("is-collapsed");
+
+        navToggle.setAttribute("aria-expanded", String(expanded));
+        navToggle.setAttribute(
+            "aria-label",
+            expanded ? "Collapse navigation" : "Expand navigation"
+        );
     }
 
     function syncSidebarInert() {
@@ -283,18 +315,20 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
         sidebar.inert = isMobile() && !shell.classList.contains("is-open");
     }
 
-    function restoreDesktopState() {
-        const collapsed = localStorage.getItem(COLLAPSE_KEY) === "true";
+    function resetSidebarState() {
+        shell.classList.remove("is-open");
+        document.body.classList.remove("nav-open");
 
-        shell.classList.toggle("is-collapsed", !isMobile() && collapsed);
-        setExpanded(isMobile() ? shell.classList.contains("is-open") : !collapsed);
+        // Desktop keeps the user's last choice; the drawer always opens wide.
+        shell.classList.toggle("is-collapsed", !isMobile() && railCollapsed);
+        syncNavToggle();
         syncSidebarInert();
     }
 
     function openDrawer() {
         shell.classList.add("is-open");
         document.body.classList.add("nav-open");
-        setExpanded(true);
+        syncNavToggle();
         syncSidebarInert();
 
         if (drawerClose) drawerClose.focus();
@@ -303,13 +337,13 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
     function closeDrawer() {
         shell.classList.remove("is-open");
         document.body.classList.remove("nav-open");
-        setExpanded(false);
+        syncNavToggle();
         syncSidebarInert();
 
         if (isMobile() && navToggle) navToggle.focus();
     }
 
-    restoreDesktopState();
+    resetSidebarState();
 
     const drawerClose = document.createElement("button");
 
@@ -336,12 +370,10 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
                 return;
             }
 
-            shell.classList.toggle("is-collapsed");
-
-            const collapsed = shell.classList.contains("is-collapsed");
-
-            localStorage.setItem(COLLAPSE_KEY, collapsed ? "true" : "false");
-            setExpanded(!collapsed);
+            railCollapsed = !shell.classList.contains("is-collapsed");
+            shell.classList.toggle("is-collapsed", railCollapsed);
+            saveRailCollapsed(railCollapsed);
+            syncNavToggle();
         });
     }
 
@@ -355,16 +387,7 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
         });
     });
 
-    mobileQuery.addEventListener("change", () => {
-        if (!isMobile()) {
-            document.body.classList.remove("nav-open");
-
-            // A drawer left open on mobile must not swallow focus on desktop.
-            shell.classList.remove("is-open");
-        }
-
-        restoreDesktopState();
-    });
+    mobileQuery.addEventListener("change", resetSidebarState);
 
     // ---------- Account menu ----------
 

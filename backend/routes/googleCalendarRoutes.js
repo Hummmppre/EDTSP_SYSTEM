@@ -5,7 +5,8 @@ const {
     getConnectUrl,
     handleCallback,
     disconnectCalendar,
-    syncActivities
+    syncActivities,
+    importActivities
 } = require("../controllers/googleCalendarController");
 
 const { protect, adminOnly } = require("../middleware/authMiddleware");
@@ -27,5 +28,6 @@ router.post(
   disconnectCalendar,
 );
 router.post("/sync", apiWriteLimiter, protect, adminOnly, syncActivities);
+router.post("/import", apiWriteLimiter, protect, adminOnly, importActivities);
 
 module.exports = router;

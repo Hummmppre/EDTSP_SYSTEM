@@ -2,9 +2,11 @@ const express = require("express");
 
 const {
     listPayments,
+    listAssignableTrainees,
     getPaymentAccount,
     recordPayment,
-    updatePayment
+    updatePayment,
+    deletePayment
 } = require("../controllers/paymentAdminController");
 
 const { getMyPayments } = require("../controllers/paymentController");
@@ -16,6 +18,12 @@ const { apiWriteLimiter } = require("../middleware/rateLimiters");
 const adminPaymentRoutes = express.Router();
 
 adminPaymentRoutes.get("/", protect, adminOnly, listPayments);
+adminPaymentRoutes.get(
+    "/trainees",
+    protect,
+    adminOnly,
+    listAssignableTrainees
+);
 adminPaymentRoutes.get("/:accountId", protect, adminOnly, getPaymentAccount);
 adminPaymentRoutes.post(
     "/",
@@ -30,6 +38,13 @@ adminPaymentRoutes.put(
     protect,
     adminOnly,
     updatePayment
+);
+adminPaymentRoutes.delete(
+    "/:paymentId",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    deletePayment
 );
 
 // /api/trainee/payments

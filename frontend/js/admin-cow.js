@@ -1,5 +1,7 @@
 const COWS_API_URL = "http://localhost:5000/api/admin/cows";
-const COW_TRAINEES_API_URL = "http://localhost:5000/api/admin/trainees";
+// Only trainees enrolled in an active program may take on a cow.
+const COW_TRAINEES_API_URL =
+    "http://localhost:5000/api/admin/cows/eligible-trainees";
 const CALENDAR_API_URL = "http://localhost:5000/api/integrations/google-calendar";
 
 const HEALTH_BADGES = {
@@ -46,6 +48,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const calendarStatus = document.getElementById("calendarStatus");
     const calendarConnectBtn = document.getElementById("calendarConnectBtn");
     const calendarSyncBtn = document.getElementById("calendarSyncBtn");
+    const calendarImportRow = document.getElementById("calendarImportRow");
+    const calendarImportBtn = document.getElementById("calendarImportBtn");
+    const calendarImportStatus = document.getElementById(
+        "calendarImportStatus"
+    );
 
     const calendarResult = new URLSearchParams(window.location.search).get(
         "calendar"
@@ -342,6 +349,7 @@ document.addEventListener("DOMContentLoaded", () => {
             link.href = activity.googleCalendarEventLink;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
+            link.className = "row-action";
             link.textContent = "Open event";
 
             calendarCell.appendChild(link);
@@ -403,6 +411,28 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function isAssignableTrainee(traineeId) {
+        return trainees.some(trainee => trainee.userId === traineeId);
+    }
+
+    // An assignment can outlive a trainee's enrolment. Keep that trainee on
+    // the record instead of silently dropping the value on the next save.
+    function ensureTraineeOption(select, traineeId, traineeName) {
+        if (!select || !traineeId) return;
+
+        const exists = Array.from(select.options).some(
+            option => option.value === traineeId
+        );
+
+        if (exists) return;
+
+        const option = document.createElement("option");
+
+        option.value = traineeId;
+        option.textContent = `${traineeName || "Assigned trainee"} (not currently enrolled)`;
+        select.appendChild(option);
+    }
+
     function populateTraineeOptions() {
         buildTraineeOptions(
             document.getElementById("cowTrainee"),
@@ -411,7 +441,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         buildTraineeOptions(
             document.getElementById("activityTrainee"),
-            trainees.length ? "Select trainee" : "No trainee accounts"
+            trainees.length ? "Select trainee" : "No enrolled trainees"
         );
     }
 
@@ -542,8 +572,15 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("cowName").value = cow.name;
         document.getElementById("cowBreed").value = cow.breed;
         document.getElementById("cowAge").value = cow.ageYears;
-        document.getElementById("cowTrainee").value =
-            cow.assignedTraineeId || "";
+
+        const cowTraineeSelect = document.getElementById("cowTrainee");
+
+        ensureTraineeOption(
+            cowTraineeSelect,
+            cow.assignedTraineeId,
+            cow.assignedTraineeName
+        );
+        cowTraineeSelect.value = cow.assignedTraineeId || "";
         document.getElementById("cowHealth").value = cow.healthStatus;
 
         if (realtime) realtime.watch("cow", cow.id);
@@ -653,6 +690,11 @@ document.addEventListener("DOMContentLoaded", () => {
         const traineeSelect = document.getElementById("activityTrainee");
 
         if (cow && cow.assignedTraineeId) {
+            ensureTraineeOption(
+                traineeSelect,
+                cow.assignedTraineeId,
+                cow.assignedTraineeName
+            );
             traineeSelect.value = cow.assignedTraineeId;
         }
     });
@@ -700,6 +742,25 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!Number.isFinite(ageYears) || ageYears < 0) {
             setFieldError(cowAgeInput, "Age must be zero or more.");
             cowAgeInput.focus();
+            return;
+        }
+
+        const cowTraineeSelect = document.getElementById("cowTrainee");
+        const cowTraineeId = cowTraineeSelect.value;
+        const keepsExistingAssignment =
+            Boolean(editingCow) &&
+            editingCow.assignedTraineeId === cowTraineeId;
+
+        if (
+            cowTraineeId &&
+            !keepsExistingAssignment &&
+            !isAssignableTrainee(cowTraineeId)
+        ) {
+            setFieldError(
+                cowTraineeSelect,
+                "Only trainees enrolled in an active program can be assigned."
+            );
+            cowTraineeSelect.focus();
             return;
         }
 
@@ -842,6 +903,15 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        if (!isAssignableTrainee(traineeSelect.value)) {
+            setFieldError(
+                traineeSelect,
+                "Only trainees enrolled in an active program can be assigned."
+            );
+            traineeSelect.focus();
+            return;
+        }
+
         if (!descriptionInput.value.trim()) {
             setFieldError(descriptionInput, "Describe the activity.");
             descriptionInput.focus();
@@ -920,6 +990,7 @@ document.addEventListener("DOMContentLoaded", () => {
         calendarStatus.textContent = "Checking Google Calendar connection…";
 
         if (calendarConnectBtn) calendarConnectBtn.hidden = true;
+        if (calendarImportRow) calendarImportRow.hidden = true;
 
         try {
             const data = await fetchJson(`${CALENDAR_API_URL}/status`);
@@ -963,6 +1034,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (calendarSyncBtn) {
                 calendarSyncBtn.hidden = !data.connected;
+            }
+
+            if (calendarImportRow) {
+                calendarImportRow.hidden = !data.connected;
             }
         } catch (error) {
             if (error.unauthorized) {
@@ -1011,6 +1086,52 @@ document.addEventListener("DOMContentLoaded", () => {
                 );
                 calendarConnectBtn.disabled = false;
                 calendarConnectBtn.textContent = originalLabel;
+            }
+        });
+    }
+
+    if (calendarImportBtn && calendarImportStatus) {
+        calendarImportBtn.addEventListener("click", async () => {
+            const originalLabel = calendarImportBtn.textContent;
+
+            calendarImportBtn.disabled = true;
+            calendarImportBtn.textContent = "Importing…";
+
+            try {
+                const response = await fetch(`${CALENDAR_API_URL}/import`, {
+                    method: "POST",
+                    headers: authHeaders({
+                        "Content-Type": "application/json"
+                    }),
+                    body: JSON.stringify({ status: calendarImportStatus.value })
+                });
+
+                if (response.status === 401) {
+                    handleUnauthorized();
+                    return;
+                }
+
+                const data = await response.json();
+
+                if (!response.ok || !data.success) {
+                    throw new Error(
+                        data.message ||
+                            "Unable to import Google Calendar events."
+                    );
+                }
+
+                await loadActivities();
+                setFeedback(data.message);
+            } catch (error) {
+                console.error("Google Calendar import error:", error);
+                setFeedback(
+                    error.message ||
+                        "Unable to import Google Calendar events.",
+                    true
+                );
+            } finally {
+                calendarImportBtn.disabled = false;
+                calendarImportBtn.textContent = originalLabel;
             }
         });
     }

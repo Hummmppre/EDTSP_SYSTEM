@@ -32,6 +32,14 @@ const traineeProfileSchema = new mongoose.Schema(
             default: "Pending"
         },
 
+        // Set when the trainee's applications are deleted from the admissions
+        // page. The account and its Payment documents stay, but the paid
+        // account disappears from the admin payment ledger and transactions.
+        paymentsHidden: {
+            type: Boolean,
+            default: false
+        },
+
         phone: {
             type: String,
             trim: true

@@ -8,6 +8,30 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
   if (!token) return;
 
+  const SEEN_APPLICATIONS_KEY = "edtspSeenApplicationIds";
+
+  function readSeenApplications() {
+    try {
+      const stored = JSON.parse(
+        localStorage.getItem(SEEN_APPLICATIONS_KEY) || "[]",
+      );
+
+      return new Set(Array.isArray(stored) ? stored : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function markApplicationSeen(id) {
+    const seen = readSeenApplications();
+
+    seen.add(id);
+    localStorage.setItem(
+      SEEN_APPLICATIONS_KEY,
+      JSON.stringify([...seen].slice(-500)),
+    );
+  }
+
   const STATUS_STYLES = {
     Submitted: { label: "Submitted", className: "submitted" },
     "Under review": { label: "Under review", className: "under-review" },
@@ -55,6 +79,13 @@ document.addEventListener("DOMContentLoaded", () => {
     confirm: document.getElementById("confirmDecision"),
     cancel: document.getElementById("cancelDecision"),
     close: document.getElementById("closeApplicationModal"),
+    deleteBtn: document.getElementById("deleteApplication"),
+    deleteModal: document.getElementById("deleteApplicationModal"),
+    deleteName: document.getElementById("deleteApplicationName"),
+    deleteError: document.getElementById("deleteApplicationError"),
+    confirmDelete: document.getElementById("confirmDeleteApplication"),
+    cancelDelete: document.getElementById("cancelDeleteApplication"),
+    closeDelete: document.getElementById("closeDeleteApplicationModal"),
   };
 
   function formatBytes(bytes) {
@@ -71,11 +102,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return `${value} B`;
   }
 
-  async function downloadDocument(applicationId, fileId, filename, button) {
+  async function fetchDocumentBlob(applicationId, fileId, button, busyLabel) {
     const label = button.textContent;
 
     button.disabled = true;
-    button.textContent = "Preparing…";
+    button.textContent = busyLabel;
     elements.documentsError.hidden = true;
 
     try {
@@ -90,7 +121,7 @@ document.addEventListener("DOMContentLoaded", () => {
         sessionStorage.removeItem("edtspToken");
         sessionStorage.removeItem("edtspUser");
         window.location.href = "../login.html";
-        return;
+        return null;
       }
 
       if (!response.ok) {
@@ -99,25 +130,64 @@ document.addEventListener("DOMContentLoaded", () => {
         );
       }
 
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-
-      link.href = url;
-      link.download = filename || "document";
-
-      document.body.append(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      return await response.blob();
     } catch (error) {
       elements.documentsError.textContent =
         error.message || "That file could not be opened.";
       elements.documentsError.hidden = false;
+      return null;
     } finally {
       button.disabled = false;
       button.textContent = label;
     }
+  }
+
+  async function downloadDocument(applicationId, fileId, filename, button) {
+    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Preparing…");
+
+    if (!blob) return;
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = filename || "document";
+
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function viewDocument(applicationId, fileId, button) {
+    // Open the tab before awaiting the fetch so the click still counts as a
+    // user gesture and the browser does not block the new tab.
+    const viewer = window.open("", "_blank");
+    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Opening…");
+
+    if (!blob) {
+      if (viewer && !viewer.closed) viewer.close();
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+
+    if (viewer && !viewer.closed) {
+      viewer.location.href = url;
+    } else {
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }
+
+    // Keep the blob alive long enough for the new tab to load it.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   function renderDocuments(application) {
@@ -144,13 +214,28 @@ document.addEventListener("DOMContentLoaded", () => {
         const item = document.createElement("li");
         item.className = "document-list__item";
 
-        const name = document.createElement("span");
-        name.className = "document-list__name";
+        const name = document.createElement("button");
+        name.type = "button";
+        name.className = "document-list__name document-list__name--button";
         name.textContent = file.filename;
+        name.title = `View ${file.filename}`;
+        name.setAttribute("aria-label", `View ${file.filename}`);
+        name.addEventListener("click", () =>
+          viewDocument(application._id, file.fileId, name),
+        );
 
         const meta = document.createElement("span");
         meta.className = "document-list__size";
         meta.textContent = `${formatBytes(file.size)} · ${formatDate(file.uploadedAt)}`;
+
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "document-link";
+        view.textContent = "View";
+        view.setAttribute("aria-label", `View ${file.filename}`);
+        view.addEventListener("click", () =>
+          viewDocument(application._id, file.fileId, view),
+        );
 
         const download = document.createElement("button");
         download.type = "button";
@@ -165,7 +250,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ),
         );
 
-        item.append(name, meta, download);
+        item.append(name, meta, view, download);
 
         if (file.reusedFrom) {
           const note = document.createElement("span");
@@ -301,6 +386,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderTable() {
     const applications = filteredApplications();
+    const seenApplications = readSeenApplications();
 
     elements.rows.innerHTML = "";
 
@@ -319,6 +405,14 @@ document.addEventListener("DOMContentLoaded", () => {
     applications.forEach((application) => {
       const row = document.createElement("tr");
 
+      row.dataset.applicationId = application._id;
+      row.tabIndex = 0;
+      row.setAttribute("role", "button");
+      row.setAttribute(
+        "aria-label",
+        `Open application from ${application.firstName} ${application.lastName}`,
+      );
+
       const applicantCell = document.createElement("td");
       const name = document.createElement("span");
       const email = document.createElement("span");
@@ -327,6 +421,20 @@ document.addEventListener("DOMContentLoaded", () => {
       name.textContent = `${application.firstName} ${application.lastName}`;
       email.className = "sub";
       email.textContent = application.email;
+
+      if (
+        application.status === "Submitted" &&
+        !seenApplications.has(application._id)
+      ) {
+        const dot = document.createElement("span");
+
+        dot.className = "application-new-dot";
+        dot.setAttribute("role", "img");
+        dot.setAttribute("aria-label", "New application");
+        dot.title = "New application";
+        applicantCell.append(dot);
+      }
+
       applicantCell.append(name, email);
 
       const programCell = document.createElement("td");
@@ -343,26 +451,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const statusCell = document.createElement("td");
       statusCell.append(statusBadge(application.status));
 
-      const actionCell = document.createElement("td");
-      const review = document.createElement("button");
-
-      review.type = "button";
-      review.className = "row-action";
-      review.textContent = ["Submitted", "Under review"].includes(
-        application.status,
-      )
-        ? "Review"
-        : "View";
-      review.addEventListener("click", () => openApplication(application._id));
-      actionCell.append(review);
-
-      row.append(
-        applicantCell,
-        programCell,
-        submittedCell,
-        statusCell,
-        actionCell,
-      );
+      row.append(applicantCell, programCell, submittedCell, statusCell);
       elements.rows.append(row);
     });
   }
@@ -487,6 +576,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function closeModal() {
+    elements.deleteModal.classList.remove("show");
     elements.modal.classList.remove("show");
     document.body.classList.remove("modal-open");
     state.selected = null;
@@ -557,6 +647,77 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       elements.confirm.disabled = false;
       updateDecisionLabel();
+    }
+  }
+
+  // ---------- Delete ----------
+
+  function openDeleteModal() {
+    if (!state.selected) return;
+
+    const application = state.selected;
+    const name = `${application.firstName} ${application.lastName}`.trim();
+
+    elements.deleteName.textContent = name || "this applicant";
+    elements.deleteError.textContent = "";
+    elements.deleteError.hidden = true;
+    elements.confirmDelete.disabled = false;
+    elements.confirmDelete.textContent = "Confirm Delete";
+
+    elements.deleteModal.classList.add("show");
+    elements.cancelDelete.focus();
+  }
+
+  function closeDeleteModal() {
+    const wasOpen = elements.deleteModal.classList.contains("show");
+
+    elements.deleteModal.classList.remove("show");
+
+    if (wasOpen && elements.modal.classList.contains("show")) {
+      elements.deleteBtn.focus();
+    }
+  }
+
+  async function confirmDeleteApplication() {
+    if (!state.selected) return;
+
+    const application = state.selected;
+
+    elements.deleteError.hidden = true;
+    elements.confirmDelete.disabled = true;
+    elements.confirmDelete.textContent = "Deleting…";
+
+    try {
+      const data = await api(`/admin/applications/${application._id}`, {
+        method: "DELETE",
+      });
+
+      // Closing the detail view also dismisses the confirmation popup.
+      closeModal();
+
+      // Drop the row straight away, then resync the ledger and counts.
+      state.applications = state.applications.filter(
+        (item) => item._id !== application._id,
+      );
+
+      renderLedger();
+      renderTable();
+      setFeedback(data.message || "Application deleted.");
+
+      try {
+        await loadData();
+      } catch {
+        setFeedback(
+          "Application deleted. Reload the page to refresh the remaining counts.",
+        );
+      }
+    } catch (error) {
+      elements.deleteError.textContent =
+        error.message || "Unable to delete this application.";
+      elements.deleteError.hidden = false;
+    } finally {
+      elements.confirmDelete.disabled = false;
+      elements.confirmDelete.textContent = "Confirm Delete";
     }
   }
 
@@ -645,9 +806,42 @@ document.addEventListener("DOMContentLoaded", () => {
 
   elements.search.addEventListener("input", renderTable);
   elements.status.addEventListener("change", renderTable);
+
+  function openApplicationFromRow(row) {
+    if (!row) return;
+
+    row.querySelector(".application-new-dot")?.remove();
+    markApplicationSeen(row.dataset.applicationId);
+    openApplication(row.dataset.applicationId);
+  }
+
+  elements.rows.addEventListener("click", (event) => {
+    if (event.target.closest("a, button, input, select, textarea")) return;
+
+    openApplicationFromRow(event.target.closest("tr[data-application-id]"));
+  });
+
+  elements.rows.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+
+    const row = event.target.closest("tr[data-application-id]");
+
+    if (!row) return;
+
+    event.preventDefault();
+    openApplicationFromRow(row);
+  });
   elements.confirm.addEventListener("click", submitDecision);
   elements.cancel.addEventListener("click", closeModal);
   elements.close.addEventListener("click", closeModal);
+  elements.deleteBtn.addEventListener("click", openDeleteModal);
+  elements.confirmDelete.addEventListener("click", confirmDeleteApplication);
+  elements.cancelDelete.addEventListener("click", closeDeleteModal);
+  elements.closeDelete.addEventListener("click", closeDeleteModal);
+
+  elements.deleteModal.addEventListener("click", (event) => {
+    if (event.target === elements.deleteModal) closeDeleteModal();
+  });
 
   elements.form.addEventListener("change", (event) => {
     if (event.target.name === "decision") {
@@ -662,7 +856,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && elements.modal.classList.contains("show")) {
+    if (event.key !== "Escape") return;
+
+    if (elements.deleteModal.classList.contains("show")) {
+      closeDeleteModal();
+      return;
+    }
+
+    if (elements.modal.classList.contains("show")) {
       closeModal();
     }
   });

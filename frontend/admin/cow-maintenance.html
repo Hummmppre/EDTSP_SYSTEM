@@ -112,6 +112,14 @@
             </svg>
             <span>Cow maintenance</span>
           </a>
+
+          <a class="nav__link" href="audit-log.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" />
+              <path d="M9 9h6M9 13h6M9 17h3" />
+            </svg>
+            <span>Audit log</span>
+          </a>
         </nav>
 
         <p class="sidebar__foot">
@@ -349,6 +357,40 @@
             >
               Sync existing activities
             </button>
+
+            <div id="calendarImportRow" hidden style="margin-top: 12px">
+              <div
+                style="
+                  display: flex;
+                  flex-wrap: wrap;
+                  align-items: center;
+                  gap: 8px;
+                "
+              >
+                <label
+                  class="field__label"
+                  for="calendarImportStatus"
+                  style="margin: 0"
+                >
+                  Import as
+                </label>
+                <select id="calendarImportStatus">
+                  <option value="Pending">Pending</option>
+                  <option value="Completed">Completed</option>
+                </select>
+                <button
+                  class="btn btn--ghost btn--sm"
+                  id="calendarImportBtn"
+                  type="button"
+                >
+                  Import upcoming events
+                </button>
+              </div>
+              <p class="field__hint" style="margin: 8px 0 0">
+                Only upcoming events created by EDTSP with a matching cow are
+                imported.
+              </p>
+            </div>
           </section>
 
           <section class="panel" aria-labelledby="cow-records-title">
@@ -591,7 +633,8 @@
                 <option value="">Unassigned</option>
               </select>
               <p class="field__hint">
-                Loaded from registered trainee accounts.
+                Only trainees enrolled in an active training program can be
+                assigned.
               </p>
             </div>
 
@@ -692,6 +735,10 @@
               <select id="activityTrainee" required>
                 <option value="">Select trainee</option>
               </select>
+              <p class="field__hint">
+                Only trainees enrolled in an active training program can be
+                assigned.
+              </p>
             </div>
 
             <div class="field field--full">

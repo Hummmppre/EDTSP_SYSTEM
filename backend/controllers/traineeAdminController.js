@@ -3,6 +3,10 @@ const mongoose = require("mongoose");
 const User = require("../models/User");
 const TraineeProfile = require("../models/TraineeProfile");
 const TrainingApplication = require("../models/TrainingApplication");
+const Payment = require("../models/Payment");
+const Assessment = require("../models/Assessment");
+const Cow = require("../models/Cow");
+const MaintenanceActivity = require("../models/MaintenanceActivity");
 const {
     currentVersionOf,
     readExpectedVersion,
@@ -11,7 +15,6 @@ const {
 } = require("../lib/versioning");
 const { notifyRecordUpdated } = require("../lib/realtime");
 
-const ENROLLMENT_STATUSES = ["Pending", "Ongoing", "Completed", "Inactive"];
 const ACCOUNT_STATUSES = ["active", "inactive"];
 
 // Newest approved application per user. It is the source of truth for the
@@ -205,17 +208,6 @@ const updateTrainee = async (req, res) => {
             }
         }
 
-        if (body.enrollmentStatus !== undefined) {
-            if (!ENROLLMENT_STATUSES.includes(body.enrollmentStatus)) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Enrolment status must be Pending, Ongoing, Completed, or Inactive."
-                });
-            }
-
-            profileSet.enrollmentStatus = body.enrollmentStatus;
-        }
-
         if (body.phone !== undefined) {
             const phone = String(body.phone).trim();
 
@@ -326,8 +318,94 @@ const updateTrainee = async (req, res) => {
     }
 };
 
+// ADMIN: remove a trainee who has no money or application history. Payments
+// and applications belong to the ledger and the admissions trail, so they
+// block the deletion instead of being cascaded away.
+const deleteTrainee = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
+            return res.status(404).json({
+                success: false,
+                message: "Trainee not found."
+            });
+        }
+
+        const user = await User.findById(req.params.userId);
+
+        if (!user || user.role !== "trainee") {
+            return res.status(404).json({
+                success: false,
+                message: "Trainee not found."
+            });
+        }
+
+        const [payments, applications] = await Promise.all([
+            Payment.countDocuments({ user: user._id }),
+            TrainingApplication.countDocuments({ user: user._id })
+        ]);
+
+        if (payments > 0 || applications > 0) {
+            const blockers = [];
+
+            if (payments > 0) {
+                blockers.push(
+                    `${payments} payment record${payments === 1 ? "" : "s"}`
+                );
+            }
+
+            if (applications > 0) {
+                blockers.push(
+                    `${applications} training application${
+                        applications === 1 ? "" : "s"
+                    }`
+                );
+            }
+
+            return res.status(409).json({
+                success: false,
+                message: `This trainee has ${blockers.join(
+                    " and "
+                )}. Delete those records first, or set the account to inactive instead.`
+            });
+        }
+
+        // The animal and the scheduled care task stay on record, but neither
+        // can keep a deleted account as its trainee. Clearing the links is what
+        // removes the record from every trainee picker in the portal.
+        await Cow.updateMany(
+            { assignedTrainee: user._id },
+            { $set: { assignedTrainee: null } }
+        );
+        await MaintenanceActivity.updateMany(
+            { assignedTrainee: user._id },
+            { $set: { assignedTrainee: null } }
+        );
+
+        // Assessments describe this trainee's own training, so they are
+        // removed with the record.
+        await Assessment.deleteMany({ user: user._id });
+        await TraineeProfile.deleteMany({ user: user._id });
+        await user.deleteOne();
+
+        return res.status(200).json({
+            success: true,
+            message: "Trainee record deleted.",
+            userId: String(user._id)
+        });
+
+    } catch (error) {
+        console.error("Delete trainee error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to delete this trainee."
+        });
+    }
+};
+
 module.exports = {
     getTrainees,
     loadTraineeRows,
-    updateTrainee
+    updateTrainee,
+    deleteTrainee
 };

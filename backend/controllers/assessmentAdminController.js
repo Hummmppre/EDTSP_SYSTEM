@@ -13,20 +13,43 @@ const {
     versionFilter
 } = require("../lib/versioning");
 const { notifyRecordUpdated } = require("../lib/realtime");
+const { listAssignableTrainees } = require("../lib/traineeEligibility");
+const {
+    MESSAGES,
+    sniffContentType,
+    safeFilename,
+    storeUploadedFile,
+    deleteUploadedFile,
+    streamDocumentFile
+} = require("../lib/documentUpload");
+
+const NOT_ENROLLED_MESSAGE =
+    "Assessments can only be assigned to trainees currently enrolled in an active training program.";
 
 // ADMIN: Create and assign an assessment
 const createAssessment = async (req, res) => {
+    let storedFileId = null;
+
     try {
         const {
-    traineeIds,
+    programId,
+    batchId,
     assessmentTitle,
     subject,
     assessmentType,
     totalScore,
-    assessmentDate,
     dueDate,
     remarks
 } = req.body || {};
+
+        // The form posts multipart so the optional attachment can travel with
+        // the assessment fields; one trainee id arrives as a plain string.
+        const rawTraineeIds = (req.body || {}).traineeIds;
+        const traineeIds = Array.isArray(rawTraineeIds)
+            ? rawTraineeIds
+            : rawTraineeIds
+                ? [rawTraineeIds]
+                : [];
         // Validate required fields
         if (
             !Array.isArray(traineeIds) ||
@@ -42,6 +65,16 @@ const createAssessment = async (req, res) => {
         }
 
         if (
+            !mongoose.Types.ObjectId.isValid(programId) ||
+            !mongoose.Types.ObjectId.isValid(batchId)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Select the program and batch these trainees belong to."
+            });
+        }
+
+        if (
             !Number.isFinite(Number(totalScore)) ||
             Number(totalScore) < 1
         ) {
@@ -49,6 +82,26 @@ const createAssessment = async (req, res) => {
                 success: false,
                 message: "Total score must be at least 1."
             });
+        }
+
+        let attachment = null;
+
+        if (req.file) {
+            const contentType = sniffContentType(req.file.buffer);
+
+            if (!contentType) {
+                return res.status(400).json({
+                    success: false,
+                    message: MESSAGES.wrongType
+                });
+            }
+
+            attachment = {
+                fileId: null,
+                filename: safeFilename(req.file.originalname),
+                contentType,
+                size: req.file.size
+            };
         }
 
         // Validate trainee IDs
@@ -76,21 +129,87 @@ const createAssessment = async (req, res) => {
                 message: "Some trainee accounts do not exist or are inactive."
             });
         }
+
+        // Only trainees in a running enrolment of an open program are eligible.
+        const assignable = new Map(
+            (await listAssignableTrainees()).map(trainee => [
+                trainee.userId,
+                trainee
+            ])
+        );
+
+        const selected = trainees.map(trainee =>
+            assignable.get(String(trainee._id))
+        );
+
+        if (selected.some(trainee => !trainee)) {
+            return res.status(400).json({
+                success: false,
+                message: NOT_ENROLLED_MESSAGE
+            });
+        }
+
+        // One assessment belongs to one program and one batch, so every
+        // selected trainee must come from the chosen pair.
+        if (
+            selected.some(
+                trainee =>
+                    trainee.programId !== String(programId) ||
+                    trainee.batchId !== String(batchId)
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "All selected trainees must be in the chosen program and batch."
+            });
+        }
+        // Write the optional brief once and let every record share it; a
+        // failed insert removes both the records and the stored file.
+        if (attachment) {
+            storedFileId = String(
+                await storeUploadedFile({
+                    buffer: req.file.buffer,
+                    filename: attachment.filename,
+                    contentType: attachment.contentType,
+                    userId: req.user && req.user.id,
+                    documentType: "assessment"
+                })
+            );
+
+            attachment.fileId = storedFileId;
+        }
+
+        let assessments;
+
+        try {
             // Create one assessment record for each trainee
-            const assessments = await Assessment.insertMany(
+            assessments = await Assessment.insertMany(
                 trainees.map(trainee => ({
                     user: trainee._id,
                     assessmentTitle: assessmentTitle.trim(),
                     subject: subject.trim(),
                     assessmentType: assessmentType || "",
                     totalScore: Number(totalScore),
-                    assessmentDate: assessmentDate || null,
+                    // The assessment is dated when the admin creates it.
+                    assessmentDate: new Date(),
                     dueDate: dueDate || null,
                     remarks: remarks || "",
-                    status: "Pending"
+                    status: "Pending",
+                    ...(attachment ? { attachment } : {})
                 })),
                 { ordered: false }
             );
+        } catch (error) {
+            if (storedFileId) {
+                await Assessment.deleteMany({
+                    "attachment.fileId": storedFileId
+                });
+                await deleteUploadedFile(storedFileId);
+            }
+
+            throw error;
+        }
 
         // Notify each trainee; a failed email never blocks the assignment.
         const notifications = await Promise.all(
@@ -185,20 +304,23 @@ const getAllAssessments = async (req, res) => {
 };
 
 
-// ADMIN: Retrieve all active trainee accounts
+// ADMIN: Trainees an assessment may be assigned to right now
 const getAllTrainees = async (req, res) => {
     try {
-        const trainees = await User.find({
-            role: "trainee",
-            status: "active"
-        })
-        .select("_id firstName lastName email")
-        .sort({ firstName: 1 });
+        const assignable = await listAssignableTrainees();
 
         return res.status(200).json({
             success: true,
-            count: trainees.length,
-            trainees
+            count: assignable.length,
+            trainees: assignable.map(trainee => ({
+                _id: trainee.userId,
+                fullName: trainee.fullName,
+                traineeId: trainee.traineeId,
+                programId: trainee.programId,
+                programName: trainee.programName,
+                batchId: trainee.batchId,
+                batchLabel: trainee.batchLabel
+            }))
         });
 
     } catch (error) {
@@ -328,9 +450,103 @@ const gradeAssessment = async (req, res) => {
     }
 };
 
+// ADMIN: Permanently remove an assessment record
+const deleteAssessment = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({
+                success: false,
+                message: "Assessment not found."
+            });
+        }
+
+        const assessment = await Assessment.findByIdAndDelete(req.params.id);
+
+        if (!assessment) {
+            return res.status(404).json({
+                success: false,
+                message: "Assessment not found."
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Assessment deleted.",
+            id: String(assessment._id)
+        });
+
+    } catch (error) {
+        console.error("Delete assessment error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to delete this assessment."
+        });
+    }
+};
+
+// ADMIN/TRAINEE: Open the optional file attached to an assessment
+const getAssessmentAttachment = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({
+                success: false,
+                message: "Assessment not found."
+            });
+        }
+
+        const assessment = await Assessment.findById(req.params.id)
+            .select("user attachment")
+            .lean();
+
+        if (!assessment) {
+            return res.status(404).json({
+                success: false,
+                message: "Assessment not found."
+            });
+        }
+
+        const isAdmin = req.user && req.user.role === "admin";
+        const isOwner =
+            req.user &&
+            String(assessment.user) === String(req.user.id || req.user._id);
+
+        if (!isAdmin && !isOwner) {
+            return res.status(403).json({
+                success: false,
+                message: "Access denied."
+            });
+        }
+
+        if (!assessment.attachment || !assessment.attachment.fileId) {
+            return res.status(404).json({
+                success: false,
+                message: "This assessment has no attached file."
+            });
+        }
+
+        return streamDocumentFile(res, assessment.attachment);
+
+    } catch (error) {
+        console.error("Get assessment attachment error:", error);
+
+        if (res.headersSent) {
+            res.end();
+            return undefined;
+        }
+
+        return res.status(500).json({
+            success: false,
+            message: MESSAGES.unavailable
+        });
+    }
+};
+
 module.exports = {
     createAssessment,
     getAllAssessments,
     getAllTrainees,
-    gradeAssessment
+    gradeAssessment,
+    deleteAssessment,
+    getAssessmentAttachment
 };

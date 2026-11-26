@@ -70,5 +70,6 @@ function activityRow(activity) {
 module.exports = {
     todayRange,
     cowRow,
-    activityRow
+    activityRow,
+    fullName
 };

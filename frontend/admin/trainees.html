@@ -113,6 +113,14 @@
             </svg>
             <span>Cow maintenance</span>
           </a>
+
+          <a class="nav__link" href="audit-log.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" />
+              <path d="M9 9h6M9 13h6M9 17h3" />
+            </svg>
+            <span>Audit log</span>
+          </a>
         </nav>
 
         <p class="sidebar__foot">
@@ -286,8 +294,7 @@
             <div>
               <h1>Trainee management</h1>
               <p class="page__deck">
-                Every registered participant, their program, and current
-                enrolment status.
+                Every registered trainee account and their program.
               </p>
               <p
                 class="state state--inline"
@@ -344,22 +351,6 @@
                 />
               </label>
 
-              <div class="select">
-                <label class="sr-only" for="statusFilter"
-                  >Filter by enrolment status</label
-                >
-                <select id="statusFilter">
-                  <option value="all">All status</option>
-                  <option value="Ongoing">Ongoing</option>
-                  <option value="Pending">Pending</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Inactive">Inactive</option>
-                </select>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </div>
-
               <button
                 class="btn btn--ghost"
                 type="button"
@@ -389,8 +380,6 @@
                     <th scope="col">Name</th>
                     <th scope="col">Email</th>
                     <th scope="col">Program</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Action</th>
                   </tr>
                 </thead>
 
@@ -425,7 +414,7 @@
       <div class="admin-modal-content">
         <div class="modal-heading">
           <div>
-            <h2 id="traineeModalTitle">Manage trainee</h2>
+            <h2 id="traineeModalTitle">Trainee details</h2>
             <p id="traineeModalSubtitle">Student record</p>
           </div>
           <button
@@ -442,88 +431,79 @@
 
         <div class="modal-form">
           <dl class="facts" id="traineeFacts"></dl>
-
-          <form id="traineeForm" style="margin-top: 20px">
-            <div class="form-grid">
-              <div class="field">
-                <label for="traineeIdInput">Trainee ID</label>
-                <input
-                  id="traineeIdInput"
-                  maxlength="30"
-                  placeholder="EDT-2026-001"
-                  autocomplete="off"
-                />
-                <p class="field__hint">
-                  Issued automatically at signup. Edit only to correct a
-                  mistake.
-                </p>
-              </div>
-
-              <div class="field">
-                <label for="enrollmentStatusInput">Enrolment status</label>
-                <select id="enrollmentStatusInput">
-                  <option value="Pending">Pending</option>
-                  <option value="Ongoing">Ongoing</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Inactive">Inactive</option>
-                </select>
-              </div>
-
-              <div class="field">
-                <label for="traineePhoneInput">Phone</label>
-                <input
-                  id="traineePhoneInput"
-                  maxlength="30"
-                  autocomplete="off"
-                />
-              </div>
-
-              <div class="field">
-                <label for="traineeAccountStatusInput">Account access</label>
-                <select id="traineeAccountStatusInput">
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-                <p class="field__hint">Inactive accounts cannot sign in.</p>
-              </div>
-
-              <div class="field field--full">
-                <label for="traineeAddressInput">Address</label>
-                <input
-                  id="traineeAddressInput"
-                  maxlength="300"
-                  autocomplete="off"
-                />
-              </div>
-            </div>
-
-            <p
-              class="field__error"
-              id="traineeFormError"
-              role="alert"
-              hidden
-            ></p>
-          </form>
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn--ghost" id="cancelTraineeModal">
-            Cancel
-          </button>
           <button
             type="button"
-            class="btn btn--ghost"
-            id="refreshTraineeRecord"
-            hidden
+            class="btn btn--danger modal-actions__start"
+            id="deleteTrainee"
           >
-            Refresh record
+            Delete trainee
           </button>
-          <button type="button" class="btn btn--primary" id="saveTrainee">
-            Save changes
+          <button type="button" class="btn btn--ghost" id="cancelTraineeModal">
+            Close
           </button>
         </div>
       </div>
     </div>
+    <div
+      class="admin-modal"
+      id="deleteTraineeModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deleteTraineeTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="deleteTraineeTitle">Delete trainee record?</h2>
+            <p>This action cannot be undone.</p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeDeleteTraineeModal"
+            type="button"
+            aria-label="Cancel deletion"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <p class="field__hint">
+            The trainee record for
+            <strong id="deleteTraineeName">this trainee</strong> will be
+            permanently deleted, along with their profile, assessment results,
+            and any cow or care-task assignments. Trainees with payment or
+            application records cannot be deleted.
+          </p>
+
+          <p
+            class="field__error"
+            id="deleteTraineeError"
+            role="alert"
+            hidden
+          ></p>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn--ghost" id="cancelDeleteTrainee" type="button">
+            Cancel
+          </button>
+          <button
+            class="btn btn--danger"
+            id="confirmDeleteTrainee"
+            type="button"
+          >
+            Confirm Delete
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div
       class="admin-modal"
       id="adminLogoutModal"

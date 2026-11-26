@@ -12,6 +12,11 @@ const {
 } = require("../lib/versioning");
 const { notifyRecordUpdated } = require("../lib/realtime");
 const { createEventForActivity } = require("../lib/googleCalendar");
+const {
+    listAssignableTrainees,
+    checkTraineeEligibility,
+    NOT_ASSIGNABLE_MESSAGE
+} = require("../lib/traineeEligibility");
 
 const HEALTH_STATUSES = ["Healthy", "Under Observation", "Under Treatment"];
 const CARE_STATUSES = ["Active", "Inactive"];
@@ -25,15 +30,34 @@ function isValidObjectId(value) {
     return Boolean(value) && mongoose.Types.ObjectId.isValid(String(value));
 }
 
-async function resolveTrainee(value) {
-    if (!isValidObjectId(value)) return null;
+// A trainee can only take on a cow while they are enrolled in an active
+// program. An assignment that already exists is kept when the record is
+// edited, so finishing a program never blocks an unrelated correction.
+async function resolveAssignableTrainee(value, currentAssignmentId = null) {
+    if (!isValidObjectId(value)) {
+        return { error: "Choose a valid trainee." };
+    }
 
-    const user = await User.findOne({
-        _id: value,
-        role: "trainee"
-    }).select("firstName lastName");
+    if (currentAssignmentId && String(currentAssignmentId) === String(value)) {
+        const user = await User.findOne({
+            _id: value,
+            role: "trainee"
+        }).select("firstName lastName");
 
-    return user;
+        return user ? { trainee: user } : { error: "Choose a valid trainee." };
+    }
+
+    const check = await checkTraineeEligibility(value);
+
+    if (!check.trainee) {
+        return { error: "Choose a valid trainee." };
+    }
+
+    if (!check.eligible) {
+        return { error: NOT_ASSIGNABLE_MESSAGE };
+    }
+
+    return { trainee: check.trainee };
 }
 
 function summarizeCows(cows) {
@@ -72,6 +96,27 @@ const listCows = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Unable to retrieve cow records."
+        });
+    }
+};
+
+// ADMIN: the trainees a cow may be assigned to right now
+const listAssignableTraineesForCows = async (req, res) => {
+    try {
+        const trainees = await listAssignableTrainees();
+
+        return res.status(200).json({
+            success: true,
+            count: trainees.length,
+            trainees
+        });
+
+    } catch (error) {
+        console.error("Get assignable trainees error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to retrieve trainees."
         });
     }
 };
@@ -135,14 +180,16 @@ const createCow = async (req, res) => {
         let assignedTrainee = null;
 
         if (cleanText(body.assignedTrainee)) {
-            assignedTrainee = await resolveTrainee(body.assignedTrainee);
+            const resolved = await resolveAssignableTrainee(body.assignedTrainee);
 
-            if (!assignedTrainee) {
+            if (resolved.error) {
                 return res.status(400).json({
                     success: false,
-                    message: "Choose a valid trainee."
+                    message: resolved.error
                 });
             }
+
+            assignedTrainee = resolved.trainee;
         }
 
         const cow = await Cow.create({
@@ -296,16 +343,19 @@ const updateCow = async (req, res) => {
             if (!raw) {
                 updates.assignedTrainee = null;
             } else {
-                const trainee = await resolveTrainee(raw);
+                const resolved = await resolveAssignableTrainee(
+                    raw,
+                    existing.assignedTrainee
+                );
 
-                if (!trainee) {
+                if (resolved.error) {
                     return res.status(400).json({
                         success: false,
-                        message: "Choose a valid trainee."
+                        message: resolved.error
                     });
                 }
 
-                updates.assignedTrainee = trainee._id;
+                updates.assignedTrainee = resolved.trainee._id;
             }
         }
 
@@ -439,19 +489,20 @@ const createActivity = async (req, res) => {
             });
         }
 
+        // With no trainee sent, the cow's own assignment is reused as before.
         let assignedTraineeId = cow.assignedTrainee;
 
         if (cleanText(body.assignedTrainee)) {
-            const trainee = await resolveTrainee(body.assignedTrainee);
+            const resolved = await resolveAssignableTrainee(body.assignedTrainee);
 
-            if (!trainee) {
+            if (resolved.error) {
                 return res.status(400).json({
                     success: false,
-                    message: "Choose a valid trainee."
+                    message: resolved.error
                 });
             }
 
-            assignedTraineeId = trainee._id;
+            assignedTraineeId = resolved.trainee._id;
         }
 
         const activity = await MaintenanceActivity.create({
@@ -522,6 +573,7 @@ const createActivity = async (req, res) => {
 
 module.exports = {
     listCows,
+    listAssignableTraineesForCows,
     createCow,
     updateCow,
     listActivities,

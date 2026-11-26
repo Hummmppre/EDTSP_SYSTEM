@@ -11,6 +11,57 @@ document.addEventListener("DOMContentLoaded", () => {
   const cancelBtn = document.getElementById("cancelAssessment");
   const form = document.getElementById("assessmentForm");
 
+  async function viewAssessmentAttachment(assessment, button) {
+    const token =
+      localStorage.getItem("edtspToken") ||
+      sessionStorage.getItem("edtspToken");
+
+    // Open the tab before awaiting the fetch so the click still counts as a
+    // user gesture and the browser does not block the new tab.
+    const viewer = window.open("", "_blank");
+    const label = button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Opening…";
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/assessments/${assessment._id}/attachment`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+
+      if (!response.ok) {
+        throw new Error("That attachment could not be opened.");
+      }
+
+      const url = URL.createObjectURL(await response.blob());
+
+      if (viewer && !viewer.closed) {
+        viewer.location.href = url;
+      } else {
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener";
+
+        document.body.append(link);
+        link.click();
+        link.remove();
+      }
+
+      // Keep the blob alive long enough for the new tab to load it.
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      if (viewer && !viewer.closed) viewer.close();
+
+      showToast(error.message || "That attachment could not be opened.", "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+
   // Display assessment records from MongoDB
   function renderAssessmentTable(assessments) {
     const tableBody = document.getElementById("assessmentTableBody");
@@ -108,6 +159,26 @@ document.addEventListener("DOMContentLoaded", () => {
       gradeButton.style.pointerEvents = "auto";
 
       actionCell.appendChild(gradeButton);
+
+      if (assessment.attachment && assessment.attachment.fileId) {
+        const attachmentButton = document.createElement("button");
+
+        attachmentButton.type = "button";
+        attachmentButton.className = "btn-grade";
+        attachmentButton.textContent = "View file";
+        attachmentButton.title = assessment.attachment.filename || "Attachment";
+        attachmentButton.style.marginLeft = "8px";
+        attachmentButton.style.cursor = "pointer";
+        attachmentButton.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+
+          viewAssessmentAttachment(assessment, attachmentButton);
+        });
+
+        actionCell.appendChild(attachmentButton);
+      }
+
       row.appendChild(actionCell);
 
       tableBody.appendChild(row);
@@ -162,10 +233,135 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
   const selectAll = document.getElementById("selectAllTrainees");
+  const programSelect = document.getElementById("assessmentProgram");
+  const batchSelect = document.getElementById("assessmentBatch");
 
-  // Load active trainee accounts from the backend
-  async function loadTrainees() {
+  // Only trainees enrolled in an active program may be assigned an assessment.
+  const assignableTrainees = [];
+  let eligibleTraineeIds = new Set();
+
+  function clearTraineeChoices() {
     const traineeSelection = document.getElementById("traineeSelection");
+
+    traineeSelection
+      .querySelectorAll('input[name="trainees"]')
+      .forEach((checkbox) => {
+        checkbox.closest("label").remove();
+      });
+
+    traineeSelection
+      .querySelectorAll("[data-trainee-message]")
+      .forEach((note) => note.remove());
+
+    selectAll.checked = false;
+  }
+
+  function showTraineeMessage(message) {
+    const traineeSelection = document.getElementById("traineeSelection");
+    const note = document.createElement("p");
+
+    note.dataset.traineeMessage = "true";
+    note.textContent = message;
+
+    traineeSelection.appendChild(note);
+  }
+
+  // Trainees are listed only after a program and batch are chosen so one
+  // assessment can never be assigned across two batches.
+  function renderTraineeChoices() {
+    clearTraineeChoices();
+    eligibleTraineeIds = new Set();
+
+    if (!programSelect.value || !batchSelect.value) {
+      showTraineeMessage("Select a program and batch first.");
+      return;
+    }
+
+    const matches = assignableTrainees.filter(
+      (trainee) =>
+        trainee.programId === programSelect.value &&
+        trainee.batchId === batchSelect.value,
+    );
+
+    if (matches.length === 0) {
+      showTraineeMessage("No assignable trainees in this batch.");
+      return;
+    }
+
+    const traineeSelection = document.getElementById("traineeSelection");
+
+    matches.forEach((trainee) => {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+
+      eligibleTraineeIds.add(trainee._id);
+
+      checkbox.type = "checkbox";
+      checkbox.name = "trainees";
+      checkbox.value = trainee._id;
+
+      label.appendChild(checkbox);
+      label.appendChild(document.createTextNode(` ${trainee.fullName}`));
+
+      traineeSelection.appendChild(label);
+    });
+  }
+
+  function fillBatchOptions() {
+    const programId = programSelect.value;
+    const batches = new Map();
+
+    batchSelect.innerHTML = '<option value="">Select batch</option>';
+    batchSelect.disabled = !programId;
+
+    if (programId) {
+      assignableTrainees
+        .filter(
+          (trainee) =>
+            trainee.programId === programId && trainee.batchId,
+        )
+        .forEach((trainee) => {
+          if (!batches.has(trainee.batchId)) {
+            batches.set(trainee.batchId, trainee.batchLabel || "Batch");
+          }
+        });
+
+      Array.from(batches.entries())
+        .sort((a, b) => a[1].localeCompare(b[1]))
+        .forEach(([id, label]) => {
+          const option = document.createElement("option");
+          option.value = id;
+          option.textContent = label;
+          batchSelect.appendChild(option);
+        });
+    }
+
+    renderTraineeChoices();
+  }
+
+  function fillProgramOptions() {
+    const programs = new Map();
+
+    assignableTrainees.forEach((trainee) => {
+      if (trainee.programId && !programs.has(trainee.programId)) {
+        programs.set(trainee.programId, trainee.programName || "Program");
+      }
+    });
+
+    programSelect.innerHTML = '<option value="">Select program</option>';
+
+    Array.from(programs.entries())
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .forEach(([id, name]) => {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = name;
+        programSelect.appendChild(option);
+      });
+  }
+
+  // Load assignable trainee accounts from the backend
+  async function loadTrainees() {
     const traineeLoading = document.getElementById("traineeLoading");
 
     try {
@@ -188,37 +384,19 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error(result.message || "Unable to load trainees.");
       }
 
-      traineeSelection
-        .querySelectorAll('input[name="trainees"]')
-        .forEach((checkbox) => {
-          checkbox.closest("label").remove();
-        });
+      if (traineeLoading) traineeLoading.remove();
 
-      traineeLoading.remove();
+      assignableTrainees.length = 0;
+      assignableTrainees.push(...(result.trainees || []));
 
-      if (!result.trainees || result.trainees.length === 0) {
-        traineeSelection.insertAdjacentHTML(
-          "beforeend",
-          "<p>No active trainee accounts found.</p>",
+      fillProgramOptions();
+      fillBatchOptions();
+
+      if (assignableTrainees.length === 0) {
+        showTraineeMessage(
+          "No trainees are currently enrolled in an active program.",
         );
-        return;
       }
-
-      result.trainees.forEach((trainee) => {
-        const label = document.createElement("label");
-        const checkbox = document.createElement("input");
-
-        checkbox.type = "checkbox";
-        checkbox.name = "trainees";
-        checkbox.value = trainee._id;
-
-        label.appendChild(checkbox);
-        label.appendChild(
-          document.createTextNode(` ${trainee.firstName} ${trainee.lastName}`),
-        );
-
-        traineeSelection.appendChild(label);
-      });
     } catch (error) {
       console.error("Trainee loading error:", error);
 
@@ -242,10 +420,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let selectedAssessmentId = null;
   let selectedAssessmentVersion = 0;
+  let selectedAssessmentRecord = null;
 
   function openGradeModal(assessment) {
     selectedAssessmentId = assessment._id;
     selectedAssessmentVersion = assessment.version || 0;
+    selectedAssessmentRecord = assessment;
     clearFieldErrors(gradeForm);
 
     if (gradeConflict) {
@@ -284,6 +464,7 @@ document.addEventListener("DOMContentLoaded", () => {
     gradeForm.reset();
     selectedAssessmentId = null;
     selectedAssessmentVersion = 0;
+    selectedAssessmentRecord = null;
 
     if (realtime) realtime.unwatch();
   }
@@ -329,6 +510,123 @@ document.addEventListener("DOMContentLoaded", () => {
   if (refreshGradeRecord) {
     refreshGradeRecord.addEventListener("click", refreshSelectedAssessment);
   }
+
+  // ---------- Delete assessment ----------
+
+  const deleteAssessmentModal = document.getElementById(
+    "deleteAssessmentModal",
+  );
+  const deleteAssessmentBtn = document.getElementById("deleteAssessment");
+  const deleteAssessmentName = document.getElementById("deleteAssessmentName");
+  const deleteAssessmentError = document.getElementById(
+    "deleteAssessmentError",
+  );
+  const confirmDeleteAssessment = document.getElementById(
+    "confirmDeleteAssessment",
+  );
+  const cancelDeleteAssessment = document.getElementById(
+    "cancelDeleteAssessment",
+  );
+  const closeDeleteAssessment = document.getElementById(
+    "closeDeleteAssessmentModal",
+  );
+
+  function openDeleteAssessmentModal() {
+    if (!selectedAssessmentRecord) return;
+
+    const trainee = selectedAssessmentRecord.user
+      ? `${selectedAssessmentRecord.user.firstName} ${selectedAssessmentRecord.user.lastName}`
+      : "";
+
+    deleteAssessmentName.textContent =
+      [selectedAssessmentRecord.assessmentTitle, trainee]
+        .filter(Boolean)
+        .join(" — ") || "this assessment";
+    deleteAssessmentError.textContent = "";
+    deleteAssessmentError.hidden = true;
+    confirmDeleteAssessment.disabled = false;
+    confirmDeleteAssessment.textContent = "Confirm Delete";
+
+    deleteAssessmentModal.classList.add("show");
+    cancelDeleteAssessment.focus();
+  }
+
+  function closeDeleteAssessmentModalWindow() {
+    deleteAssessmentModal.classList.remove("show");
+  }
+
+  async function deleteSelectedAssessment() {
+    const assessment = selectedAssessmentRecord;
+
+    if (!assessment) return;
+
+    deleteAssessmentError.hidden = true;
+    confirmDeleteAssessment.disabled = true;
+    confirmDeleteAssessment.textContent = "Deleting…";
+
+    try {
+      const token =
+        localStorage.getItem("edtspToken") ||
+        sessionStorage.getItem("edtspToken");
+
+      const response = await fetch(
+        `http://localhost:5000/api/assessments/${assessment._id}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Unable to delete this assessment.");
+      }
+
+      closeDeleteAssessmentModalWindow();
+      closeGradeModalWindow();
+
+      await loadAssessments();
+      showToast(result.message || "Assessment deleted.", "success");
+    } catch (error) {
+      console.error("Assessment deletion error:", error);
+
+      deleteAssessmentError.textContent =
+        error.message || "Unable to delete this assessment.";
+      deleteAssessmentError.hidden = false;
+    } finally {
+      confirmDeleteAssessment.disabled = false;
+      confirmDeleteAssessment.textContent = "Confirm Delete";
+    }
+  }
+
+  deleteAssessmentBtn.addEventListener("click", openDeleteAssessmentModal);
+  confirmDeleteAssessment.addEventListener("click", deleteSelectedAssessment);
+  cancelDeleteAssessment.addEventListener(
+    "click",
+    closeDeleteAssessmentModalWindow,
+  );
+  closeDeleteAssessment.addEventListener(
+    "click",
+    closeDeleteAssessmentModalWindow,
+  );
+
+  deleteAssessmentModal.addEventListener("click", (event) => {
+    if (event.target === deleteAssessmentModal) {
+      closeDeleteAssessmentModalWindow();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.key === "Escape" &&
+      deleteAssessmentModal.classList.contains("show")
+    ) {
+      closeDeleteAssessmentModalWindow();
+    }
+  });
 
   // A parallel grade landed while this modal is open. The stale version is
   // kept, so saving without refreshing is rejected by the server.
@@ -433,9 +731,31 @@ document.addEventListener("DOMContentLoaded", () => {
   loadTrainees();
   loadAssessments();
 
+  programSelect.addEventListener("change", fillBatchOptions);
+  batchSelect.addEventListener("change", renderTraineeChoices);
+
+  const attachmentPicker = document.getElementById("assessmentAttachment");
+  const attachmentSummary = document.getElementById(
+    "assessmentAttachmentSummary",
+  );
+
+  attachmentPicker.addEventListener("change", () => {
+    const file = attachmentPicker.files && attachmentPicker.files[0];
+
+    attachmentSummary.textContent = file
+      ? file.name
+      : "No file selected yet.";
+  });
+
   // Open modal
   createBtn.addEventListener("click", () => {
     clearFieldErrors(form);
+
+    programSelect.value = "";
+    batchSelect.innerHTML = '<option value="">Select batch</option>';
+    batchSelect.disabled = true;
+    renderTraineeChoices();
+
     modal.classList.add("show");
   });
 
@@ -503,9 +823,32 @@ document.addEventListener("DOMContentLoaded", () => {
     const typeInput = document.getElementById("assessmentType");
     const totalScoreInput = document.getElementById("totalScore");
     const traineeSelection = document.getElementById("traineeSelection");
+    const attachmentInput = document.getElementById("assessmentAttachment");
+    const attachmentFile =
+      attachmentInput.files && attachmentInput.files[0];
 
-    [titleInput, subjectInput, typeInput, totalScoreInput, traineeSelection]
-      .forEach((field) => setFieldError(field, ""));
+    [
+      titleInput,
+      subjectInput,
+      typeInput,
+      totalScoreInput,
+      traineeSelection,
+      programSelect,
+      batchSelect,
+      attachmentInput,
+    ].forEach((field) => setFieldError(field, ""));
+
+    if (!programSelect.value) {
+      setFieldError(programSelect, "Select the program first.");
+      programSelect.focus();
+      return;
+    }
+
+    if (!batchSelect.value) {
+      setFieldError(batchSelect, "Select the batch for this program.");
+      batchSelect.focus();
+      return;
+    }
 
     if (!titleInput.value.trim()) {
       setFieldError(titleInput, "Enter an assessment title.");
@@ -533,6 +876,12 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    if (attachmentFile && attachmentFile.size > 10 * 1024 * 1024) {
+      setFieldError(attachmentInput, "The attachment must be 10 MB or smaller.");
+      attachmentInput.focus();
+      return;
+    }
+
     const selectedTrainees = document.querySelectorAll(
       'input[name="trainees"]:checked',
     );
@@ -542,18 +891,42 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    const assessmentData = {
-      traineeIds: Array.from(selectedTrainees).map(
-        (checkbox) => checkbox.value,
-      ),
-      assessmentTitle: titleInput.value.trim(),
-      subject: subjectInput.value.trim(),
-      assessmentType: typeInput.value,
-      totalScore,
-      assessmentDate: document.getElementById("assessmentDate").value || null,
-      dueDate: document.getElementById("assessmentDueDate").value || null,
-      remarks: document.getElementById("assessmentRemarks").value.trim(),
-    };
+    const notEligible = Array.from(selectedTrainees).some(
+      (checkbox) => !eligibleTraineeIds.has(checkbox.value),
+    );
+
+    if (notEligible) {
+      setFieldError(
+        traineeSelection,
+        "Only trainees in the chosen program and batch can be assigned.",
+      );
+      return;
+    }
+
+    const formData = new FormData();
+
+    Array.from(selectedTrainees).forEach((checkbox) =>
+      formData.append("traineeIds", checkbox.value),
+    );
+
+    formData.append("programId", programSelect.value);
+    formData.append("batchId", batchSelect.value);
+    formData.append("assessmentTitle", titleInput.value.trim());
+    formData.append("subject", subjectInput.value.trim());
+    formData.append("assessmentType", typeInput.value);
+    formData.append("totalScore", String(totalScore));
+    formData.append(
+      "dueDate",
+      document.getElementById("assessmentDueDate").value || "",
+    );
+    formData.append(
+      "remarks",
+      document.getElementById("assessmentRemarks").value.trim(),
+    );
+
+    if (attachmentFile) {
+      formData.append("attachment", attachmentFile);
+    }
 
     try {
       const token =
@@ -563,10 +936,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch("http://localhost:5000/api/assessments", {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(assessmentData),
+        body: formData,
       });
 
       const result = await response.json();

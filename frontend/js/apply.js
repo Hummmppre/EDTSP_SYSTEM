@@ -897,11 +897,11 @@
     );
   }
 
-  async function downloadDocument(applicationId, fileId, filename, button) {
+  async function fetchDocumentBlob(applicationId, fileId, button, busyLabel) {
     const label = button.textContent;
 
     button.disabled = true;
-    button.textContent = "Preparing…";
+    button.textContent = busyLabel;
     setStatusDocumentError("");
 
     try {
@@ -921,25 +921,64 @@
         );
       }
 
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-
-      link.href = url;
-      link.download = filename || "document";
-
-      document.body.append(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      return await response.blob();
     } catch (error) {
       setStatusDocumentError(
         error.message || "That file could not be downloaded.",
       );
+      return null;
     } finally {
       button.disabled = false;
       button.textContent = label;
     }
+  }
+
+  async function downloadDocument(applicationId, fileId, filename, button) {
+    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Preparing…");
+
+    if (!blob) return;
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = filename || "document";
+
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function viewDocument(applicationId, fileId, button) {
+    // Open the tab before awaiting the fetch so the click still counts as a
+    // user gesture and the browser does not block the new tab.
+    const viewer = window.open("", "_blank");
+    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Opening…");
+
+    if (!blob) {
+      if (viewer && !viewer.closed) viewer.close();
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+
+    if (viewer && !viewer.closed) {
+      viewer.location.href = url;
+    } else {
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }
+
+    // Keep the blob alive long enough for the new tab to load it.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   async function replaceDocument(applicationId, type, oldFileId, button) {
@@ -1100,9 +1139,15 @@
         const item = document.createElement("li");
         item.className = "document-list__item";
 
-        const name = document.createElement("span");
-        name.className = "document-list__name";
+        const name = document.createElement("button");
+        name.type = "button";
+        name.className = "document-list__name document-list__name--button";
         name.textContent = file.filename;
+        name.title = `View ${file.filename}`;
+        name.setAttribute("aria-label", `View ${file.filename}`);
+        name.addEventListener("click", () =>
+          viewDocument(application._id, file.fileId, name),
+        );
 
         const size = document.createElement("span");
         size.className = "document-list__size";
@@ -1110,6 +1155,15 @@
 
         const actions = document.createElement("span");
         actions.className = "document__actions";
+
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "document-link";
+        view.textContent = "View";
+        view.setAttribute("aria-label", `View ${file.filename}`);
+        view.addEventListener("click", () =>
+          viewDocument(application._id, file.fileId, view),
+        );
 
         const download = document.createElement("button");
         download.type = "button";
@@ -1124,7 +1178,7 @@
           ),
         );
 
-        actions.append(download);
+        actions.append(view, download);
 
         if (manageable) {
           const replace = document.createElement("button");

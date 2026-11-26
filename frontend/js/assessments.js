@@ -1,4 +1,5 @@
 const ASSESSMENTS_API_URL = "http://localhost:5000/api/assessments/me";
+const ASSESSMENTS_BASE_URL = "http://localhost:5000/api/assessments";
 
 const STATUS_STYLES = {
     Pending: "pending",
@@ -6,7 +7,10 @@ const STATUS_STYLES = {
     Graded: "completed"
 };
 
-document.addEventListener("DOMContentLoaded", loadAssessments);
+document.addEventListener("DOMContentLoaded", () => {
+    setupAssessmentDetailModal();
+    loadAssessments();
+});
 
 async function loadAssessments() {
     const token =
@@ -66,6 +70,259 @@ function showAssessmentState(container, title, text, role) {
 
     state.append(heading, copy);
     container.replaceChildren(state);
+}
+
+async function viewAssessmentAttachment(assessment, button) {
+    const token =
+        localStorage.getItem("edtspToken") ||
+        sessionStorage.getItem("edtspToken");
+
+    if (!token) {
+        window.location.href = "../login.html";
+        return;
+    }
+
+    // Open the tab before awaiting the fetch so the click still counts as a
+    // user gesture and the browser does not block the new tab.
+    const viewer = window.open("", "_blank");
+    const label = button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Opening…";
+
+    try {
+        const response = await fetch(
+            `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        if (!response.ok) {
+            throw new Error("That attachment could not be opened.");
+        }
+
+        const url = URL.createObjectURL(await response.blob());
+
+        if (viewer && !viewer.closed) {
+            viewer.location.href = url;
+        } else {
+            const link = document.createElement("a");
+
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener";
+
+            document.body.append(link);
+            link.click();
+            link.remove();
+        }
+
+        // Keep the blob alive long enough for the new tab to load it.
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+        if (viewer && !viewer.closed) viewer.close();
+
+        console.error("Assessment attachment error:", error);
+        window.alert(
+            error.message || "That attachment could not be opened."
+        );
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+async function downloadAssessmentAttachment(assessment, button) {
+    const token =
+        localStorage.getItem("edtspToken") ||
+        sessionStorage.getItem("edtspToken");
+
+    if (!token) {
+        window.location.href = "../login.html";
+        return;
+    }
+
+    const label = button.textContent;
+
+    button.disabled = true;
+    button.textContent = "Preparing…";
+
+    try {
+        const response = await fetch(
+            `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        if (!response.ok) {
+            throw new Error("That attachment could not be downloaded.");
+        }
+
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.download =
+            (assessment.attachment && assessment.attachment.filename) ||
+            "assessment-attachment";
+
+        document.body.append(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    } catch (error) {
+        console.error("Assessment attachment download error:", error);
+        window.alert(
+            error.message || "That attachment could not be downloaded."
+        );
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+function createAttachmentButtons(assessment) {
+    const viewButton = document.createElement("button");
+    viewButton.type = "button";
+    viewButton.className = "document-link";
+    viewButton.textContent = "View file";
+    viewButton.title =
+        assessment.attachment.filename || "Assessment attachment";
+    viewButton.addEventListener("click", () =>
+        viewAssessmentAttachment(assessment, viewButton)
+    );
+
+    const downloadButton = document.createElement("button");
+    downloadButton.type = "button";
+    downloadButton.className = "document-link";
+    downloadButton.textContent = "Download";
+    downloadButton.addEventListener("click", () =>
+        downloadAssessmentAttachment(assessment, downloadButton)
+    );
+
+    return [viewButton, downloadButton];
+}
+
+function addDetailFact(list, label, value) {
+    const row = document.createElement("div");
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+
+    term.textContent = label;
+    description.textContent = value;
+
+    row.append(term, description);
+    list.append(row);
+}
+
+function setupAssessmentDetailModal() {
+    const modal = document.getElementById("assessmentDetailModal");
+    const closeButton = document.getElementById("closeAssessmentDetail");
+    const dismissButton = document.getElementById("dismissAssessmentDetail");
+
+    if (!modal) return;
+
+    [closeButton, dismissButton].forEach(button => {
+        if (button) {
+            button.addEventListener("click", () =>
+                modal.classList.remove("show")
+            );
+        }
+    });
+}
+
+function openAssessmentDetails(assessment) {
+    const modal = document.getElementById("assessmentDetailModal");
+    const title = document.getElementById("assessmentDetailTitle");
+    const subtitle = document.getElementById("assessmentDetailSubtitle");
+    const body = document.getElementById("assessmentDetailBody");
+
+    if (!modal || !title || !subtitle || !body) return;
+
+    title.textContent = assessment.assessmentTitle || "Untitled assessment";
+    subtitle.textContent = [assessment.subject, assessment.status]
+        .filter(Boolean)
+        .join(" · ");
+
+    body.replaceChildren();
+
+    const facts = document.createElement("dl");
+    facts.className = "facts";
+
+    addDetailFact("Subject", assessment.subject || "Not specified");
+    addDetailFact("Type", assessment.assessmentType || "Not specified");
+    addDetailFact("Status", assessment.status || "Pending");
+    addDetailFact(
+        "Assessment date",
+        assessment.assessmentDate
+            ? formatDate(assessment.assessmentDate)
+            : "Not set"
+    );
+    addDetailFact(
+        "Due date",
+        assessment.dueDate ? formatDate(assessment.dueDate) : "Not set"
+    );
+    addDetailFact(
+        "Total score",
+        assessment.totalScore !== null &&
+            assessment.totalScore !== undefined
+            ? String(assessment.totalScore)
+            : "Not set"
+    );
+
+    if (assessment.score !== null && assessment.score !== undefined) {
+        addDetailFact(
+            "Score",
+            `${assessment.score} / ${assessment.totalScore}`
+        );
+
+        const total = Number(assessment.totalScore);
+
+        if (Number.isFinite(total) && total > 0) {
+            const percentage = (Number(assessment.score) / total) * 100;
+
+            addDetailFact(
+                "Result",
+                `${percentage.toFixed(1)}% · ${
+                    percentage >= 75 ? "Passed" : "Needs Improvement"
+                }`
+            );
+        }
+    }
+
+    body.append(facts);
+
+    if (assessment.remarks) {
+        const block = document.createElement("section");
+        const heading = document.createElement("h3");
+        const remarks = document.createElement("p");
+
+        block.className = "assessment-detail__block";
+        heading.textContent = "Instructions or remarks";
+        remarks.className = "assessment-item__remarks";
+        remarks.textContent = assessment.remarks;
+
+        block.append(heading, remarks);
+        body.append(block);
+    }
+
+    if (assessment.attachment && assessment.attachment.fileId) {
+        const block = document.createElement("section");
+        const heading = document.createElement("h3");
+        const filename = document.createElement("p");
+        const actions = document.createElement("div");
+
+        block.className = "assessment-detail__block";
+        heading.textContent = "Attachment";
+        filename.className = "assessment-detail__filename";
+        filename.textContent =
+            assessment.attachment.filename || "Assessment attachment";
+        actions.className = "document__actions";
+        actions.append(...createAttachmentButtons(assessment));
+
+        block.append(heading, filename, actions);
+        body.append(block);
+    }
+
+    modal.classList.add("show");
 }
 
 function formatDate(value) {
@@ -177,7 +434,25 @@ dueDate.textContent = assessment.dueDate
     : "Due date: Not set";
 
 details.append(type, date, dueDate);
-item.append(top, details);
+
+const actions = document.createElement("div");
+actions.className = "assessment-item__actions";
+
+const detailsButton = document.createElement("button");
+detailsButton.type = "button";
+detailsButton.className = "row-action";
+detailsButton.textContent = "View details";
+detailsButton.addEventListener("click", () =>
+    openAssessmentDetails(assessment)
+);
+
+actions.append(detailsButton);
+
+if (assessment.attachment && assessment.attachment.fileId) {
+    actions.append(...createAttachmentButtons(assessment));
+}
+
+item.append(top, details, actions);
 
         if (
     assessment.status === "Graded" &&

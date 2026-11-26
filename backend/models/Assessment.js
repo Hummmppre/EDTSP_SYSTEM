@@ -58,6 +58,15 @@ dueDate: {
         remarks: {
             type: String,
             default: ""
+        },
+
+        // An optional brief or instruction sheet attached by the admin when
+        // the assessment is assigned. All trainees in one assignment share it.
+        attachment: {
+            fileId: { type: String },
+            filename: { type: String, default: "" },
+            contentType: { type: String, default: "" },
+            size: { type: Number, default: 0 }
         }
     },
     { timestamps: true }

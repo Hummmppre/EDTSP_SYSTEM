@@ -34,6 +34,10 @@ app.use(cors());
 // page-load fetches are never counted. See middleware/rateLimiters.js.
 app.use(express.json());
 
+// Records every administrator activity once the response finishes.
+const { auditAdminActivity } = require("./middleware/auditMiddleware");
+app.use(auditAdminActivity);
+
 // Authentication Routes
 const authRoutes = require("./routes/authRoutes");
 app.use("/api/auth", authRoutes);
@@ -57,6 +61,10 @@ app.use("/api/admin/applications", adminApplicationRoutes);
 // System settings routes (admin)
 const systemSettingsRoutes = require("./routes/systemSettingsRoutes");
 app.use("/api/system-settings", systemSettingsRoutes);
+
+// Administrator audit log
+const auditLogRoutes = require("./routes/auditLogRoutes");
+app.use("/api/admin/audit-log", auditLogRoutes);
 
 // Payment routes (admin + trainee)
 const {

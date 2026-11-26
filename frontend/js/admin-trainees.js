@@ -1,19 +1,11 @@
 const TRAINEES_API_URL = "http://localhost:5000/api/admin/trainees";
 
-const ENROLLMENT_CLASSES = {
-    Pending: "pending",
-    Ongoing: "ongoing",
-    Completed: "completed",
-    Inactive: "inactive"
-};
-
 document.addEventListener("DOMContentLoaded", () => {
     const tableBody = document.getElementById("traineeTableBody");
 
     if (!tableBody) return;
 
     const searchInput = document.getElementById("traineeSearch");
-    const statusFilter = document.getElementById("statusFilter");
     const emptyState = document.getElementById("traineeEmpty");
     const countLabel = document.getElementById("traineeCount");
     const feedback = document.getElementById("traineeFeedback");
@@ -21,18 +13,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const modal = document.getElementById("traineeModal");
     const modalSubtitle = document.getElementById("traineeModalSubtitle");
     const facts = document.getElementById("traineeFacts");
-    const form = document.getElementById("traineeForm");
-    const formError = document.getElementById("traineeFormError");
-    const traineeIdInput = document.getElementById("traineeIdInput");
-    const enrollmentInput = document.getElementById("enrollmentStatusInput");
-    const phoneInput = document.getElementById("traineePhoneInput");
-    const accountStatusInput = document.getElementById("traineeAccountStatusInput");
-    const addressInput = document.getElementById("traineeAddressInput");
-    const saveButton = document.getElementById("saveTrainee");
-    const refreshButton = document.getElementById("refreshTraineeRecord");
     const closeModalButton = document.getElementById("closeTraineeModal");
-    const realtime = window.EDTSPRealtime;
     const cancelModalButton = document.getElementById("cancelTraineeModal");
+    const deleteButton = document.getElementById("deleteTrainee");
+    const deleteModal = document.getElementById("deleteTraineeModal");
+    const deleteName = document.getElementById("deleteTraineeName");
+    const deleteError = document.getElementById("deleteTraineeError");
+    const confirmDeleteButton = document.getElementById("confirmDeleteTrainee");
+    const cancelDeleteButton = document.getElementById("cancelDeleteTrainee");
+    const closeDeleteModalButton = document.getElementById(
+        "closeDeleteTraineeModal"
+    );
 
     const traineesById = new Map();
     let openTrainee = null;
@@ -84,7 +75,13 @@ document.addEventListener("DOMContentLoaded", () => {
     function buildRow(trainee) {
         const row = document.createElement("tr");
 
-        row.dataset.status = trainee.enrollmentStatus;
+        row.dataset.userId = trainee.userId;
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute(
+            "aria-label",
+            `View details for ${trainee.fullName}`
+        );
         row.dataset.search = [
             trainee.traineeId,
             trainee.fullName,
@@ -123,34 +120,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         row.appendChild(programCell);
 
-        const statusCell = document.createElement("td");
-        const badge = document.createElement("span");
-
-        badge.className =
-            `status-badge ${ENROLLMENT_CLASSES[trainee.enrollmentStatus] || "inactive"}`;
-        badge.textContent = trainee.enrollmentStatus;
-        statusCell.appendChild(badge);
-
-        if (trainee.accountStatus !== "active") {
-            const note = document.createElement("small");
-
-            note.className = "field-note";
-            note.textContent = "Account inactive";
-            statusCell.appendChild(note);
-        }
-
-        row.appendChild(statusCell);
-
-        const actionCell = document.createElement("td");
-        const manageButton = document.createElement("button");
-
-        manageButton.type = "button";
-        manageButton.className = "row-action";
-        manageButton.textContent = "Manage";
-        manageButton.dataset.userId = trainee.userId;
-        actionCell.appendChild(manageButton);
-        row.appendChild(actionCell);
-
         return row;
     }
 
@@ -181,13 +150,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function filterRows() {
         const search = (searchInput ? searchInput.value : "").trim().toLowerCase();
-        const status = statusFilter ? statusFilter.value : "all";
         let visible = 0;
 
         Array.from(tableBody.rows).forEach(row => {
-            const matchesSearch = !search || row.dataset.search.includes(search);
-            const matchesStatus = status === "all" || row.dataset.status === status;
-            const show = matchesSearch && matchesStatus;
+            const show = !search || row.dataset.search.includes(search);
 
             row.style.display = show ? "" : "none";
 
@@ -197,7 +163,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (emptyState) {
             emptyState.textContent = traineesById.size === 0
                 ? "No trainees registered yet."
-                : "No trainees match this search and status.";
+                : "No trainees match this search.";
             emptyState.hidden = visible !== 0;
         }
     }
@@ -220,33 +186,134 @@ document.addEventListener("DOMContentLoaded", () => {
         modalSubtitle.textContent = trainee.fullName;
         facts.innerHTML = "";
 
+        addFact("Trainee ID", trainee.traineeId || "Not issued");
         addFact("Email", trainee.email);
+        addFact("Phone", trainee.phone || "—");
+        addFact("Address", trainee.address || "—");
         addFact("Program", trainee.programName || "Not enrolled yet");
         addFact("Batch", trainee.batchLabel || "—");
+        addFact("Enrolment status", trainee.enrollmentStatus || "Pending");
+        addFact(
+            "Account access",
+            (trainee.accountStatus || "active") === "active"
+                ? "Active"
+                : "Inactive"
+        );
         addFact("Approved", formatDate(trainee.approvedAt));
         addFact("Member since", formatDate(trainee.createdAt));
-
-        traineeIdInput.value = trainee.traineeId || "";
-        enrollmentInput.value = trainee.enrollmentStatus;
-        phoneInput.value = trainee.phone || "";
-        accountStatusInput.value = trainee.accountStatus || "active";
-        addressInput.value = trainee.address || "";
-
-        formError.textContent = "";
-        formError.hidden = true;
-        if (refreshButton) refreshButton.hidden = true;
-        clearFieldErrors(form);
-
-        if (realtime) realtime.watch("trainee", trainee.userId);
 
         modal.classList.add("show");
     }
 
+    // The confirmation popup borrows the portal's focus trap while it is
+    // open, so Tab reaches Confirm Delete instead of cycling the form behind.
+    function releaseDeletePopup() {
+        deleteModal.classList.remove("show");
+        deleteModal.removeAttribute("data-portal-modal");
+        modal.setAttribute("data-portal-modal", "");
+    }
+
     function closeModal() {
+        // Closing the record also dismisses the confirmation popup.
+        releaseDeletePopup();
         modal.classList.remove("show");
         openTrainee = null;
+    }
 
-        if (realtime) realtime.unwatch();
+    function openDeleteModal() {
+        if (!openTrainee) return;
+
+        deleteName.textContent = openTrainee.fullName;
+        deleteError.textContent = "";
+        deleteError.hidden = true;
+        confirmDeleteButton.disabled = false;
+        confirmDeleteButton.textContent = "Confirm Delete";
+
+        deleteModal.classList.add("show");
+        modal.removeAttribute("data-portal-modal");
+        deleteModal.setAttribute("data-portal-modal", "");
+        cancelDeleteButton.focus();
+    }
+
+    function closeDeleteModal() {
+        const wasOpen = deleteModal.classList.contains("show");
+
+        releaseDeletePopup();
+
+        if (wasOpen && modal.classList.contains("show")) {
+            deleteButton.focus();
+        }
+    }
+
+    function removeTraineeRow(userId) {
+        const row = Array.from(tableBody.rows).find(
+            item => item.dataset.userId === userId
+        );
+
+        if (row) row.remove();
+
+        traineesById.delete(userId);
+
+        if (countLabel) {
+            const count = traineesById.size;
+
+            countLabel.textContent = `${count} record${count === 1 ? "" : "s"}`;
+        }
+
+        filterRows();
+    }
+
+    async function deleteTrainee() {
+        if (!openTrainee) return;
+
+        const userId = openTrainee.userId;
+
+        deleteError.hidden = true;
+        confirmDeleteButton.disabled = true;
+        confirmDeleteButton.textContent = "Deleting…";
+
+        try {
+            const response = await fetch(`${TRAINEES_API_URL}/${userId}`, {
+                method: "DELETE",
+                headers: authHeaders()
+            });
+
+            if (response.status === 401) {
+                handleUnauthorized();
+                return;
+            }
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || "Unable to delete this trainee.");
+            }
+
+            closeModal();
+
+            // Drop the row straight away, then resync the summary counts.
+            removeTraineeRow(userId);
+            setFeedback(data.message || "Trainee record deleted.");
+
+            try {
+                await loadTrainees();
+            } catch {
+                setFeedback(
+                    "Trainee deleted. Reload the page to refresh the remaining counts."
+                );
+            }
+
+        } catch (error) {
+            console.error("Trainee delete error:", error);
+
+            deleteError.textContent =
+                error.message || "Unable to delete this trainee.";
+            deleteError.hidden = false;
+
+        } finally {
+            confirmDeleteButton.disabled = false;
+            confirmDeleteButton.textContent = "Confirm Delete";
+        }
     }
 
     async function loadTrainees() {
@@ -285,190 +352,72 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    // A 409 means another admin saved first. Reload the row and reopen the
-    // form with the stored values so the admin can reapply their edit.
-    async function refreshOpenTrainee() {
-        if (!openTrainee) return;
-
-        const userId = openTrainee.userId;
-        const originalLabel = refreshButton ? refreshButton.textContent : "";
-
-        if (refreshButton) {
-            refreshButton.disabled = true;
-            refreshButton.textContent = "Refreshing...";
-        }
-
-        try {
-            const trainees = await loadTrainees();
-            const latest = trainees
-                ? trainees.find(trainee => trainee.userId === userId)
-                : null;
-
-            if (latest) {
-                openModal(latest);
-                setFeedback("Record refreshed with the latest changes.");
-            } else {
-                closeModal();
-                setFeedback("That trainee record is no longer available.", true);
-            }
-        } finally {
-            if (refreshButton) {
-                refreshButton.disabled = false;
-                refreshButton.textContent = originalLabel;
-            }
-        }
-    }
-
-    async function saveTrainee() {
-        if (!openTrainee) return;
-
-        const traineeId = traineeIdInput.value.trim().toUpperCase();
-        const phone = phoneInput.value.trim();
-        const address = addressInput.value.trim();
-
-        const showError = message => {
-            formError.textContent = message;
-            formError.hidden = false;
-        };
-
-        [traineeIdInput, phoneInput, addressInput]
-            .forEach(field => setFieldError(field, ""));
-
-        if (traineeId && !/^[A-Z0-9-]{3,30}$/.test(traineeId)) {
-            setFieldError(
-                traineeIdInput,
-                "Trainee ID must be 3–30 characters using letters, numbers, or hyphens."
-            );
-            traineeIdInput.focus();
-            return;
-        }
-
-        if (phone.length > 30) {
-            setFieldError(phoneInput, "Phone number must be 30 characters or fewer.");
-            phoneInput.focus();
-            return;
-        }
-
-        if (address.length > 300) {
-            setFieldError(addressInput, "Address must be 300 characters or fewer.");
-            addressInput.focus();
-            return;
-        }
-
-        formError.hidden = true;
-
-        const originalLabel = saveButton.textContent;
-
-        saveButton.disabled = true;
-        saveButton.textContent = "Saving...";
-
-        try {
-            const response = await fetch(
-                `${TRAINEES_API_URL}/${openTrainee.userId}`,
-                {
-                    method: "PUT",
-                    headers: {
-                        ...authHeaders(),
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        traineeId,
-                        enrollmentStatus: enrollmentInput.value,
-                        phone,
-                        address,
-                        accountStatus: accountStatusInput.value,
-                        version: openTrainee.version
-                    })
-                }
-            );
-
-            if (response.status === 401) {
-                handleUnauthorized();
-                return;
-            }
-
-            const data = await response.json();
-
-            if (
-                response.status === 409 &&
-                data.code === "VERSION_CONFLICT"
-            ) {
-                formError.textContent = data.message;
-                formError.hidden = false;
-                if (refreshButton) refreshButton.hidden = false;
-                return;
-            }
-
-            if (!response.ok || !data.success) {
-                throw new Error(data.message || "Unable to update this trainee.");
-            }
-
-            closeModal();
-            setFeedback(data.message || "Trainee record updated.");
-            await loadTrainees();
-
-        } catch (error) {
-            console.error("Trainee save error:", error);
-            showError(error.message || "Unable to update this trainee.");
-
-        } finally {
-            saveButton.disabled = false;
-            saveButton.textContent = originalLabel;
-        }
-    }
-
-    // Another administrator saved this trainee. Keep the stale version so a
-    // save still hits the 409 guard, and point the admin at Refresh record.
-    if (realtime) {
-        realtime.onRecordUpdated(payload => {
-            if (
-                !openTrainee ||
-                payload.resource !== "trainee" ||
-                String(payload.id) !== String(openTrainee.userId)
-            ) {
-                return;
-            }
-
-            formError.textContent =
-                "This trainee was changed by another user. Refresh the record to see the latest details before saving.";
-            formError.hidden = false;
-
-            if (refreshButton) refreshButton.hidden = false;
-        });
-    }
-
     if (searchInput) searchInput.addEventListener("input", filterRows);
-    if (statusFilter) statusFilter.addEventListener("change", filterRows);
 
     tableBody.addEventListener("click", event => {
-        const button = event.target.closest(".row-action");
+        if (event.target.closest("a, button, input, select, textarea")) return;
 
-        if (!button) return;
+        const row = event.target.closest("tr[data-user-id]");
 
-        const trainee = traineesById.get(button.dataset.userId);
+        if (!row) return;
+
+        const trainee = traineesById.get(row.dataset.userId);
 
         if (trainee) openModal(trainee);
     });
 
-    if (form) {
-        form.addEventListener("submit", event => {
-            event.preventDefault();
-            saveTrainee();
-        });
-    }
+    tableBody.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
 
-    if (saveButton) saveButton.addEventListener("click", saveTrainee);
-    if (refreshButton) {
-        refreshButton.addEventListener("click", refreshOpenTrainee);
-    }
+        const row = event.target.closest("tr[data-user-id]");
+
+        if (!row) return;
+
+        event.preventDefault();
+
+        const trainee = traineesById.get(row.dataset.userId);
+
+        if (trainee) openModal(trainee);
+    });
+
     if (closeModalButton) closeModalButton.addEventListener("click", closeModal);
     if (cancelModalButton) cancelModalButton.addEventListener("click", closeModal);
+    if (deleteButton) deleteButton.addEventListener("click", openDeleteModal);
+    if (confirmDeleteButton) confirmDeleteButton.addEventListener("click", deleteTrainee);
+    if (cancelDeleteButton) cancelDeleteButton.addEventListener("click", closeDeleteModal);
+    if (closeDeleteModalButton) {
+        closeDeleteModalButton.addEventListener("click", closeDeleteModal);
+    }
 
     if (modal) {
         modal.addEventListener("click", event => {
             if (event.target === modal) closeModal();
         });
     }
+
+    if (deleteModal) {
+        deleteModal.addEventListener("click", event => {
+            if (event.target === deleteModal) closeDeleteModal();
+        });
+    }
+
+    // The record dialog is a portal modal, so its own Escape handler would
+    // close it behind the confirmation. Handle both here and keep the two
+    // popups in step.
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+
+        if (deleteModal.classList.contains("show")) {
+            event.stopImmediatePropagation();
+            closeDeleteModal();
+            return;
+        }
+
+        if (modal.classList.contains("show")) {
+            event.stopImmediatePropagation();
+            closeModal();
+        }
+    });
 
     loadTrainees();
 });

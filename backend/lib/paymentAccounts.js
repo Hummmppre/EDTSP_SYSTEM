@@ -24,6 +24,16 @@ function normalizeName(value) {
     return String(value || "").trim().toLowerCase();
 }
 
+// Trainees purged from the applications page keep their Payment documents for
+// audit, but their account must not appear in the admin ledger or transactions.
+async function hiddenPaymentUserIds() {
+    const profiles = await TraineeProfile.find({ paymentsHidden: true })
+        .select("user")
+        .lean();
+
+    return new Set(profiles.map(profile => String(profile.user)));
+}
+
 // One payment account per trainee and program. Enrolment (an Ongoing trainee
 // profile) is the source of truth, so a trainee can be billed as soon as they
 // are enrolled and does not need an approved application. Trainees who already
@@ -32,7 +42,14 @@ function normalizeName(value) {
 async function buildPaymentAccounts(userId) {
     const userFilter = userId ? new mongoose.Types.ObjectId(String(userId)) : null;
 
-    const profileFilter = { enrollmentStatus: "Ongoing" };
+    // A trainee reading their own ledger still sees their history; only the
+    // admin-wide view hides purged trainees.
+    const hiddenUserIds = userFilter ? new Set() : await hiddenPaymentUserIds();
+
+    const profileFilter = {
+        enrollmentStatus: "Ongoing",
+        paymentsHidden: { $ne: true }
+    };
 
     if (userFilter) profileFilter.user = userFilter;
 
@@ -40,7 +57,7 @@ async function buildPaymentAccounts(userId) {
         .select("user traineeId program enrollmentStatus")
         .lean();
 
-    const programs = await Program.find().select("name fee").lean();
+    const programs = await Program.find().select("name fee status").lean();
     const programByName = new Map(
         programs.map(program => [normalizeName(program.name), program])
     );
@@ -91,6 +108,8 @@ async function buildPaymentAccounts(userId) {
         if (accounts.has(key)) return;
 
         const [traineeKey, programId] = key.split(":");
+
+        if (hiddenUserIds.has(traineeKey)) return;
         const program = programId && programId !== "none"
             ? programs.find(item => String(item._id) === programId) || null
             : null;
@@ -138,8 +157,9 @@ async function buildPaymentAccounts(userId) {
             program: { $in: programIds },
             status: "Approved"
         })
+            .populate("batch", "label")
             .sort({ decidedAt: -1, submittedAt: -1 })
-            .select("user program")
+            .select("user program batch")
             .lean()
         : [];
 
@@ -162,10 +182,29 @@ async function buildPaymentAccounts(userId) {
         const firstName = user.firstName || "";
         const lastName = user.lastName || "";
         const application = applicationByKey.get(entry.key) || null;
+        const enrollmentStatus =
+            entry.enrollmentStatus || profile.enrollmentStatus || null;
+
+        // A payment may only be recorded while the enrolment is running and
+        // the program is still open. Accounts kept only for their payment
+        // history stay in the ledger so collected money never disappears, but
+        // they can no longer be charged.
+        const assignable =
+            enrollmentStatus === "Ongoing" &&
+            Boolean(program && program.status === "Open");
 
         return {
             id: entry.key,
             applicationId: application ? String(application._id) : null,
+            hasApprovedApplication: Boolean(application),
+            batchId:
+                application && application.batch
+                    ? String(application.batch._id)
+                    : null,
+            batchLabel:
+                application && application.batch
+                    ? application.batch.label
+                    : "",
             userId: entry.userId,
             traineeId: entry.traineeId || profile.traineeId || null,
             firstName,
@@ -174,8 +213,10 @@ async function buildPaymentAccounts(userId) {
             email: user.email || "",
             programId: program ? String(program._id) : null,
             programName: program ? program.name : "",
-            enrollmentStatus: entry.enrollmentStatus || profile.enrollmentStatus || null,
+            programStatus: program ? program.status : null,
+            enrollmentStatus,
             notEnrolled: entry.notEnrolled,
+            assignable,
             fee,
             amountPaid: totals.amountPaid,
             paymentCount: totals.paymentCount,
@@ -227,6 +268,7 @@ function summarizeAccounts(accounts) {
 
 module.exports = {
     buildPaymentAccounts,
+    hiddenPaymentUserIds,
     summarizeAccounts,
     deriveStatus,
     roundMoney

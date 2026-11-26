@@ -6,6 +6,7 @@ const {
     getPendingCount,
     getApplication,
     decideApplication,
+    deleteApplication,
     exportApplications,
     downloadApplicationDocument
 } = require("../controllers/applicationAdminController");
@@ -26,6 +27,13 @@ router.post(
     protect,
     adminOnly,
     decideApplication
+);
+router.delete(
+    "/:id",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    deleteApplication
 );
 
 module.exports = router;

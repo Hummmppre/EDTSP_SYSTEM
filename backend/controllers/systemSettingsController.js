@@ -3,6 +3,7 @@ const SystemSettings = require("../models/SystemSettings");
 const {
     buildIntegrationMetadata
 } = require("./integrationCredentialController");
+const { encryptionConfigured } = require("../lib/integrationCredentials");
 
 // Get current system settings
 const getSystemSettings = async (req, res) => {
@@ -19,7 +20,9 @@ const getSystemSettings = async (req, res) => {
         res.status(200).json({
             success: true,
             settings,
-            integrations
+            integrations,
+            // Lets System settings explain why saving is unavailable.
+            encryptionConfigured: encryptionConfigured()
         });
     } catch (error) {
         console.error("Get system settings error:", error);

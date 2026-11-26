@@ -114,6 +114,14 @@
             </svg>
             <span>Cow maintenance</span>
           </a>
+
+          <a class="nav__link" href="audit-log.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" />
+              <path d="M9 9h6M9 13h6M9 17h3" />
+            </svg>
+            <span>Audit log</span>
+          </a>
         </nav>
 
         <p class="sidebar__foot">
@@ -452,6 +460,20 @@
 
         <form class="modal-form" id="assessmentForm" novalidate>
           <div class="form-grid">
+            <div class="field">
+              <label for="assessmentProgram">Program</label>
+              <select id="assessmentProgram" required>
+                <option value="">Select program</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="assessmentBatch">Batch</label>
+              <select id="assessmentBatch" required disabled>
+                <option value="">Select batch</option>
+              </select>
+            </div>
+
             <div class="field field--full">
               <label for="assessmentTitle">Assessment title</label>
               <input
@@ -498,11 +520,6 @@
             </div>
 
             <div class="field field--full">
-              <label for="assessmentDate">Assessment date</label>
-              <input type="date" id="assessmentDate" />
-            </div>
-
-            <div class="field field--full">
               <label>Select trainees</label>
 
               <div class="trainee-selection" id="traineeSelection">
@@ -513,6 +530,42 @@
 
                 <p id="traineeLoading">Loading trainee accounts...</p>
               </div>
+
+              <p class="field__hint">
+                Choose the program and batch first. Only trainees enrolled in an
+                active program are listed, and an assessment cannot mix trainees
+                from different batches.
+              </p>
+            </div>
+
+            <div class="field field--full">
+              <label for="assessmentAttachment">Attachment (optional)</label>
+
+              <div class="document-picker">
+                <input
+                  class="document-picker__input"
+                  id="assessmentAttachment"
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png"
+                  aria-describedby="assessmentAttachmentHint"
+                />
+                <label
+                  class="btn btn--ghost btn--sm"
+                  for="assessmentAttachment"
+                  >Choose file</label
+                >
+              </div>
+
+              <p
+                class="field__hint document-list__summary"
+                id="assessmentAttachmentSummary"
+                aria-live="polite"
+              >
+                No file selected yet.
+              </p>
+              <p class="field__hint" id="assessmentAttachmentHint">
+                Attach a PDF, JPG, or PNG brief for the trainees, up to 10 MB.
+              </p>
             </div>
 
             <div class="field field--full">
@@ -589,6 +642,13 @@
           <p class="field__error" id="gradeConflict" role="alert" hidden></p>
 
           <div class="modal-actions">
+            <button
+              type="button"
+              class="btn btn--danger modal-actions__start"
+              id="deleteAssessment"
+            >
+              Delete
+            </button>
             <button type="button" class="btn btn--ghost" id="cancelGrade">
               Cancel
             </button>
@@ -603,6 +663,65 @@
             <button type="submit" class="btn btn--primary">Save Grade</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Delete assessment confirmation -->
+    <div
+      class="admin-modal"
+      id="deleteAssessmentModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deleteAssessmentTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="deleteAssessmentTitle">Delete assessment?</h2>
+            <p>This action cannot be undone.</p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeDeleteAssessmentModal"
+            type="button"
+            aria-label="Cancel deletion"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <p class="field__hint">
+            The record for
+            <strong id="deleteAssessmentName">this assessment</strong> will be
+            permanently deleted from the system. Any grade and remarks are
+            removed with it.
+          </p>
+
+          <p
+            class="field__error"
+            id="deleteAssessmentError"
+            role="alert"
+            hidden
+          ></p>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            class="btn btn--ghost"
+            id="cancelDeleteAssessment"
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            class="btn btn--danger"
+            id="confirmDeleteAssessment"
+            type="button"
+          >
+            Confirm Delete
+          </button>
+        </div>
       </div>
     </div>
     <div

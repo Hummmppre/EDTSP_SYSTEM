@@ -246,6 +246,14 @@ function receiveSingleDocument(req, res, next) {
     });
 }
 
+// The optional file attached when an admin assigns an assessment.
+function receiveAssessmentAttachment(req, res, next) {
+    upload.single("attachment")(req, res, error => {
+        if (error) return sendUploadError(res, error);
+        return next();
+    });
+}
+
 function collectApplicationFiles(files) {
     const entries = [];
 
@@ -320,6 +328,7 @@ module.exports = {
     validateUploads,
     receiveApplicationDocuments,
     receiveSingleDocument,
+    receiveAssessmentAttachment,
     collectApplicationFiles,
     streamDocumentFile
 };

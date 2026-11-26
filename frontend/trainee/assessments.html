@@ -339,6 +339,44 @@
     </div>
     <div
       class="admin-modal"
+      id="assessmentDetailModal"
+      data-portal-modal
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="assessmentDetailTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="assessmentDetailTitle">Assessment details</h2>
+            <p id="assessmentDetailSubtitle"></p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeAssessmentDetail"
+            type="button"
+            aria-label="Close assessment details"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="modal-form" id="assessmentDetailBody"></div>
+
+        <div class="modal-actions">
+          <button
+            class="btn btn--primary"
+            id="dismissAssessmentDetail"
+            type="button"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      class="admin-modal"
       id="logoutConfirmModal"
       data-portal-modal
       role="dialog"
