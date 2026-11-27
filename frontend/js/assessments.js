@@ -7,8 +7,11 @@ const STATUS_STYLES = {
     Graded: "completed"
 };
 
+let activeSubmissionAssessment = null;
+
 document.addEventListener("DOMContentLoaded", () => {
     setupAssessmentDetailModal();
+    setupSubmitAssessmentModal();
     loadAssessments();
 });
 
@@ -72,7 +75,18 @@ function showAssessmentState(container, title, text, role) {
     container.replaceChildren(state);
 }
 
-async function viewAssessmentAttachment(assessment, button) {
+function attachmentMetaFor(assessment, kind) {
+    return kind === "submission"
+        ? assessment.submissionAttachment
+        : assessment.attachment;
+}
+
+function attachmentUrlFor(assessment, kind) {
+    const suffix = kind === "submission" ? "?kind=submission" : "";
+    return `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment${suffix}`;
+}
+
+async function viewAssessmentAttachment(assessment, button, kind = "brief") {
     const token =
         localStorage.getItem("edtspToken") ||
         sessionStorage.getItem("edtspToken");
@@ -91,10 +105,9 @@ async function viewAssessmentAttachment(assessment, button) {
     button.textContent = "Opening…";
 
     try {
-        const response = await fetch(
-            `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment`,
-            { headers: { Authorization: `Bearer ${token}` } }
-        );
+        const response = await fetch(attachmentUrlFor(assessment, kind), {
+            headers: { Authorization: `Bearer ${token}` }
+        });
 
         if (!response.ok) {
             throw new Error("That attachment could not be opened.");
@@ -131,7 +144,7 @@ async function viewAssessmentAttachment(assessment, button) {
     }
 }
 
-async function downloadAssessmentAttachment(assessment, button) {
+async function downloadAssessmentAttachment(assessment, button, kind = "brief") {
     const token =
         localStorage.getItem("edtspToken") ||
         sessionStorage.getItem("edtspToken");
@@ -142,15 +155,15 @@ async function downloadAssessmentAttachment(assessment, button) {
     }
 
     const label = button.textContent;
+    const attachmentMeta = attachmentMetaFor(assessment, kind);
 
     button.disabled = true;
     button.textContent = "Preparing…";
 
     try {
-        const response = await fetch(
-            `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment`,
-            { headers: { Authorization: `Bearer ${token}` } }
-        );
+        const response = await fetch(attachmentUrlFor(assessment, kind), {
+            headers: { Authorization: `Bearer ${token}` }
+        });
 
         if (!response.ok) {
             throw new Error("That attachment could not be downloaded.");
@@ -161,7 +174,7 @@ async function downloadAssessmentAttachment(assessment, button) {
 
         link.href = url;
         link.download =
-            (assessment.attachment && assessment.attachment.filename) ||
+            (attachmentMeta && attachmentMeta.filename) ||
             "assessment-attachment";
 
         document.body.append(link);
@@ -179,15 +192,16 @@ async function downloadAssessmentAttachment(assessment, button) {
     }
 }
 
-function createAttachmentButtons(assessment) {
+function createAttachmentButtons(assessment, kind = "brief") {
+    const attachmentMeta = attachmentMetaFor(assessment, kind);
     const viewButton = document.createElement("button");
     viewButton.type = "button";
     viewButton.className = "document-link";
     viewButton.textContent = "View file";
     viewButton.title =
-        assessment.attachment.filename || "Assessment attachment";
+        (attachmentMeta && attachmentMeta.filename) || "Assessment attachment";
     viewButton.addEventListener("click", () =>
-        viewAssessmentAttachment(assessment, viewButton)
+        viewAssessmentAttachment(assessment, viewButton, kind)
     );
 
     const downloadButton = document.createElement("button");
@@ -195,7 +209,7 @@ function createAttachmentButtons(assessment) {
     downloadButton.className = "document-link";
     downloadButton.textContent = "Download";
     downloadButton.addEventListener("click", () =>
-        downloadAssessmentAttachment(assessment, downloadButton)
+        downloadAssessmentAttachment(assessment, downloadButton, kind)
     );
 
     return [viewButton, downloadButton];
@@ -229,6 +243,159 @@ function setupAssessmentDetailModal() {
     });
 }
 
+function showAssessmentFeedback(message) {
+    const feedback = document.getElementById("assessmentFeedback");
+
+    if (!feedback) return;
+
+    feedback.textContent = message || "";
+    feedback.hidden = !message;
+}
+
+function openSubmitAssessmentModal(assessment) {
+    const modal = document.getElementById("submitAssessmentModal");
+    const subtitle = document.getElementById("submitAssessmentSubtitle");
+    const form = document.getElementById("submitAssessmentForm");
+    const summary = document.getElementById("submissionAttachmentSummary");
+    const errorEl = document.getElementById("submitAssessmentError");
+
+    if (!modal || !form) return;
+
+    activeSubmissionAssessment = assessment;
+    form.reset();
+
+    if (subtitle) {
+        subtitle.textContent = [
+            assessment.assessmentTitle || "Untitled assessment",
+            assessment.subject
+        ]
+            .filter(Boolean)
+            .join(" · ");
+    }
+
+    if (summary) summary.textContent = "No file selected yet.";
+    if (errorEl) {
+        errorEl.textContent = "";
+        errorEl.hidden = true;
+    }
+
+    modal.classList.add("show");
+}
+
+function setupSubmitAssessmentModal() {
+    const modal = document.getElementById("submitAssessmentModal");
+    const form = document.getElementById("submitAssessmentForm");
+    const closeButton = document.getElementById("closeSubmitAssessment");
+    const cancelButton = document.getElementById("cancelSubmitAssessment");
+    const fileInput = document.getElementById("submissionAttachment");
+    const summary = document.getElementById("submissionAttachmentSummary");
+    const errorEl = document.getElementById("submitAssessmentError");
+    const submitBtn = document.getElementById("confirmSubmitAssessment");
+
+    if (!modal || !form) return;
+
+    function closeModal() {
+        modal.classList.remove("show");
+        form.reset();
+        activeSubmissionAssessment = null;
+        if (summary) summary.textContent = "No file selected yet.";
+        if (errorEl) {
+            errorEl.textContent = "";
+            errorEl.hidden = true;
+        }
+    }
+
+    [closeButton, cancelButton].forEach(button => {
+        if (button) button.addEventListener("click", closeModal);
+    });
+
+    if (fileInput && summary) {
+        fileInput.addEventListener("change", () => {
+            const file = fileInput.files[0];
+            summary.textContent = file
+                ? `${file.name} (${(file.size / 1024).toFixed(0)} KB)`
+                : "No file selected yet.";
+        });
+    }
+
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!activeSubmissionAssessment) return;
+
+        const notesInput = document.getElementById("submissionNotes");
+        const notes = notesInput ? notesInput.value.trim() : "";
+        const file = fileInput ? fileInput.files[0] : null;
+
+        if (!notes && !file) {
+            if (errorEl) {
+                errorEl.textContent =
+                    "Add your written answers or attach a file before submitting.";
+                errorEl.hidden = false;
+            }
+            return;
+        }
+
+        const token =
+            localStorage.getItem("edtspToken") ||
+            sessionStorage.getItem("edtspToken");
+
+        if (!token) {
+            window.location.href = "../login.html";
+            return;
+        }
+
+        if (errorEl) {
+            errorEl.textContent = "";
+            errorEl.hidden = true;
+        }
+
+        const originalText = submitBtn ? submitBtn.textContent : "Submit assessment";
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Submitting…";
+        }
+
+        try {
+            const formData = new FormData();
+            formData.append("submissionNotes", notes);
+            if (file) formData.append("attachment", file);
+
+            const response = await fetch(
+                `${ASSESSMENTS_BASE_URL}/${activeSubmissionAssessment._id}/submit`,
+                {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${token}` },
+                    body: formData
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.message || "Unable to submit assessment.");
+            }
+
+            closeModal();
+            showAssessmentFeedback(
+                data.message || "Assessment submitted for review."
+            );
+            await loadAssessments();
+        } catch (error) {
+            console.error("Assessment submission error:", error);
+            if (errorEl) {
+                errorEl.textContent =
+                    error.message || "Unable to submit assessment.";
+                errorEl.hidden = false;
+            }
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = originalText;
+            }
+        }
+    });
+}
+
 function openAssessmentDetails(assessment) {
     const modal = document.getElementById("assessmentDetailModal");
     const title = document.getElementById("assessmentDetailTitle");
@@ -247,20 +414,26 @@ function openAssessmentDetails(assessment) {
     const facts = document.createElement("dl");
     facts.className = "facts";
 
-    addDetailFact("Subject", assessment.subject || "Not specified");
-    addDetailFact("Type", assessment.assessmentType || "Not specified");
-    addDetailFact("Status", assessment.status || "Pending");
+    addDetailFact(facts, "Subject", assessment.subject || "Not specified");
+    addDetailFact(facts, "Type", assessment.assessmentType || "Not specified");
+    addDetailFact(facts, "Status", assessment.status || "Pending");
     addDetailFact(
+        facts,
         "Assessment date",
         assessment.assessmentDate
             ? formatDate(assessment.assessmentDate)
             : "Not set"
     );
     addDetailFact(
+        facts,
         "Due date",
         assessment.dueDate ? formatDate(assessment.dueDate) : "Not set"
     );
+    if (assessment.submittedAt) {
+        addDetailFact(facts, "Submitted", formatDate(assessment.submittedAt));
+    }
     addDetailFact(
+        facts,
         "Total score",
         assessment.totalScore !== null &&
             assessment.totalScore !== undefined
@@ -270,6 +443,7 @@ function openAssessmentDetails(assessment) {
 
     if (assessment.score !== null && assessment.score !== undefined) {
         addDetailFact(
+            facts,
             "Score",
             `${assessment.score} / ${assessment.totalScore}`
         );
@@ -280,6 +454,7 @@ function openAssessmentDetails(assessment) {
             const percentage = (Number(assessment.score) / total) * 100;
 
             addDetailFact(
+                facts,
                 "Result",
                 `${percentage.toFixed(1)}% · ${
                     percentage >= 75 ? "Passed" : "Needs Improvement"
@@ -319,6 +494,40 @@ function openAssessmentDetails(assessment) {
         actions.append(...createAttachmentButtons(assessment));
 
         block.append(heading, filename, actions);
+        body.append(block);
+    }
+
+    if (
+        assessment.submissionNotes ||
+        (assessment.submissionAttachment && assessment.submissionAttachment.fileId)
+    ) {
+        const block = document.createElement("section");
+        const heading = document.createElement("h3");
+
+        block.className = "assessment-detail__block";
+        heading.textContent = "Your submission";
+        block.append(heading);
+
+        if (assessment.submissionNotes) {
+            const notes = document.createElement("p");
+            notes.className = "assessment-item__remarks";
+            notes.textContent = assessment.submissionNotes;
+            block.append(notes);
+        }
+
+        if (assessment.submissionAttachment && assessment.submissionAttachment.fileId) {
+            const filename = document.createElement("p");
+            const actions = document.createElement("div");
+
+            filename.className = "assessment-detail__filename";
+            filename.textContent =
+                assessment.submissionAttachment.filename || "Submitted attachment";
+            actions.className = "document__actions";
+            actions.append(...createAttachmentButtons(assessment, "submission"));
+
+            block.append(filename, actions);
+        }
+
         body.append(block);
     }
 
@@ -438,6 +647,17 @@ details.append(type, date, dueDate);
 const actions = document.createElement("div");
 actions.className = "assessment-item__actions";
 
+if (assessment.status === "Pending") {
+    const submitButton = document.createElement("button");
+    submitButton.type = "button";
+    submitButton.className = "btn btn--primary btn--sm";
+    submitButton.textContent = "Submit assessment";
+    submitButton.addEventListener("click", () =>
+        openSubmitAssessmentModal(assessment)
+    );
+    actions.append(submitButton);
+}
+
 const detailsButton = document.createElement("button");
 detailsButton.type = "button";
 detailsButton.className = "row-action";
@@ -450,6 +670,13 @@ actions.append(detailsButton);
 
 if (assessment.attachment && assessment.attachment.fileId) {
     actions.append(...createAttachmentButtons(assessment));
+}
+
+if (assessment.submittedAt) {
+    const submittedNote = document.createElement("p");
+    submittedNote.className = "assessment-item__remarks";
+    submittedNote.textContent = `Submitted on ${formatDate(assessment.submittedAt)}`;
+    details.append(submittedNote);
 }
 
 item.append(top, details, actions);

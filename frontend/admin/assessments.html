@@ -300,7 +300,6 @@
                 result.
               </p>
             </div>
-            <span class="demo-tag"></span>
           </header>
 
           <section class="ledger" aria-label="Assessment summary">
@@ -411,7 +410,7 @@
 
                 <tbody id="assessmentTableBody">
                   <tr>
-                    <td colspan="8" class="text-center">
+                    <td colspan="7" class="text-center">
                       Loading assessment records...
                     </td>
                   </tr>
@@ -426,7 +425,7 @@
 
           <footer class="page__foot">
             <span>© 2026 Esperon Dairy Training Administrator Portal.</span>
-            <span>Records shown here are demo data.</span>
+            <span>Records are loaded live from the database.</span>
           </footer>
         </main>
       </div>
@@ -592,14 +591,25 @@
     </div>
 
     <!-- Grade Assessment Modal -->
-    <div class="admin-modal" id="gradeModal">
+    <div
+      class="admin-modal"
+      id="gradeModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gradeModalTitle"
+    >
       <div class="admin-modal-content">
         <div class="modal-heading">
           <div>
-            <h2>Grade Assessment</h2>
+            <h2 id="gradeModalTitle">Grade Assessment</h2>
             <p>Enter the trainee's assessment score and remarks.</p>
           </div>
-          <button type="button" class="modal-close" id="closeGradeModal">
+          <button
+            type="button"
+            class="modal-close"
+            id="closeGradeModal"
+            aria-label="Close grade assessment dialog"
+          >
             &times;
           </button>
         </div>
@@ -615,6 +625,17 @@
               <div class="field field--full">
                 <label for="gradeTraineeName">Trainee</label>
                 <input type="text" id="gradeTraineeName" readonly />
+              </div>
+
+              <div class="field field--full" id="gradeSubmissionWrap" hidden>
+                <label>Trainee submission</label>
+                <p class="field__hint" id="gradeSubmissionMeta"></p>
+                <p
+                  class="assessment-item__remarks"
+                  id="gradeSubmissionNotes"
+                  hidden
+                ></p>
+                <div class="document__actions" id="gradeSubmissionActions"></div>
               </div>
 
               <div class="field field--full">

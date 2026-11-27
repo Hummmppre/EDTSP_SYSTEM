@@ -3,7 +3,8 @@ const express = require("express");
 const router = express.Router();
 
 const {
-    getMyAssessments
+    getMyAssessments,
+    submitAssessment
 } = require("../controllers/assessmentController");
 
 
@@ -31,13 +32,22 @@ const {
     requireEnrolledTrainee
 } = require("../middleware/enrollmentMiddleware");
 
-// TRAINEE ROUTE
+// TRAINEE ROUTES
 router.get(
     "/me",
     protect,
     traineeOnly,
     requireEnrolledTrainee,
     getMyAssessments
+);
+router.post(
+    "/:id/submit",
+    apiWriteLimiter,
+    protect,
+    traineeOnly,
+    requireEnrolledTrainee,
+    receiveAssessmentAttachment,
+    submitAssessment
 );
 
 

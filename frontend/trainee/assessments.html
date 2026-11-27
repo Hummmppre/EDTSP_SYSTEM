@@ -294,6 +294,14 @@
               <span class="panel__meta">Live records</span>
             </header>
 
+            <p
+              class="state state--inline"
+              id="assessmentFeedback"
+              role="status"
+              aria-live="polite"
+              hidden
+            ></p>
+
             <div class="assessment-list" id="assessmentList" aria-live="polite">
               <div class="state" role="status">
                 <strong>Loading assessments</strong>
@@ -376,6 +384,97 @@
             Close
           </button>
         </div>
+      </div>
+    </div>
+
+    <div
+      class="admin-modal"
+      id="submitAssessmentModal"
+      data-portal-modal
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="submitAssessmentTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="submitAssessmentTitle">Submit assessment</h2>
+            <p id="submitAssessmentSubtitle"></p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeSubmitAssessment"
+            type="button"
+            aria-label="Close submission dialog"
+          >
+            ×
+          </button>
+        </div>
+
+        <form id="submitAssessmentForm" novalidate>
+          <div class="modal-form">
+            <div class="form-grid">
+              <div class="field field--full">
+                <label for="submissionNotes">Answers or notes</label>
+                <textarea
+                  id="submissionNotes"
+                  rows="4"
+                  maxlength="2000"
+                  placeholder="Write your responses or notes for the assessor (optional if attaching a file)"
+                ></textarea>
+              </div>
+
+              <div class="field field--full">
+                <label for="submissionAttachment">Work attachment (optional)</label>
+
+                <div class="document-picker">
+                  <input
+                    class="document-picker__input"
+                    id="submissionAttachment"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    aria-describedby="submissionAttachmentHint"
+                  />
+                  <label
+                    class="btn btn--ghost btn--sm"
+                    for="submissionAttachment"
+                    >Choose file</label
+                  >
+                </div>
+
+                <p
+                  class="field__hint document-list__summary"
+                  id="submissionAttachmentSummary"
+                  aria-live="polite"
+                >
+                  No file selected yet.
+                </p>
+                <p class="field__hint" id="submissionAttachmentHint">
+                  Upload a PDF, JPG, or PNG file up to 10 MB.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <p class="field__error" id="submitAssessmentError" role="alert" hidden></p>
+
+          <div class="modal-actions">
+            <button
+              class="btn btn--ghost"
+              id="cancelSubmitAssessment"
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              class="btn btn--primary"
+              id="confirmSubmitAssessment"
+              type="submit"
+            >
+              Submit assessment
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 

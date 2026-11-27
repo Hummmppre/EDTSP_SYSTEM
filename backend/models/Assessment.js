@@ -67,6 +67,25 @@ dueDate: {
             filename: { type: String, default: "" },
             contentType: { type: String, default: "" },
             size: { type: Number, default: 0 }
+        },
+
+        submittedAt: {
+            type: Date,
+            default: null
+        },
+
+        submissionNotes: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 2000
+        },
+
+        submissionAttachment: {
+            fileId: { type: String },
+            filename: { type: String, default: "" },
+            contentType: { type: String, default: "" },
+            size: { type: Number, default: 0 }
         }
     },
     { timestamps: true }

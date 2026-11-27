@@ -496,7 +496,7 @@ const getAssessmentAttachment = async (req, res) => {
         }
 
         const assessment = await Assessment.findById(req.params.id)
-            .select("user attachment")
+            .select("user attachment submissionAttachment")
             .lean();
 
         if (!assessment) {
@@ -518,14 +518,21 @@ const getAssessmentAttachment = async (req, res) => {
             });
         }
 
-        if (!assessment.attachment || !assessment.attachment.fileId) {
+        const isSubmission = req.query && req.query.kind === "submission";
+        const targetFile = isSubmission
+            ? assessment.submissionAttachment
+            : assessment.attachment;
+
+        if (!targetFile || !targetFile.fileId) {
             return res.status(404).json({
                 success: false,
-                message: "This assessment has no attached file."
+                message: isSubmission
+                    ? "This assessment has no submitted file."
+                    : "This assessment has no attached file."
             });
         }
 
-        return streamDocumentFile(res, assessment.attachment);
+        return streamDocumentFile(res, targetFile);
 
     } catch (error) {
         console.error("Get assessment attachment error:", error);

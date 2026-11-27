@@ -11,7 +11,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const cancelBtn = document.getElementById("cancelAssessment");
   const form = document.getElementById("assessmentForm");
 
-  async function viewAssessmentAttachment(assessment, button) {
+  async function viewAssessmentAttachment(assessment, button, kind = "brief") {
     const token =
       localStorage.getItem("edtspToken") ||
       sessionStorage.getItem("edtspToken");
@@ -25,8 +25,9 @@ document.addEventListener("DOMContentLoaded", () => {
     button.textContent = "Opening…";
 
     try {
+      const suffix = kind === "submission" ? "?kind=submission" : "";
       const response = await fetch(
-        `http://localhost:5000/api/assessments/${assessment._id}/attachment`,
+        `http://localhost:5000/api/assessments/${assessment._id}/attachment${suffix}`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
 
@@ -71,7 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!assessments || assessments.length === 0) {
       tableBody.innerHTML = `
             <tr>
-                <td colspan="6" class="text-center">
+                <td colspan="7" class="text-center">
                     No assessment records found.
                 </td>
             </tr>
@@ -422,6 +423,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let selectedAssessmentVersion = 0;
   let selectedAssessmentRecord = null;
 
+  const gradeSubmissionWrap = document.getElementById("gradeSubmissionWrap");
+  const gradeSubmissionMeta = document.getElementById("gradeSubmissionMeta");
+  const gradeSubmissionNotes = document.getElementById("gradeSubmissionNotes");
+  const gradeSubmissionActions = document.getElementById("gradeSubmissionActions");
+
   function openGradeModal(assessment) {
     selectedAssessmentId = assessment._id;
     selectedAssessmentVersion = assessment.version || 0;
@@ -444,6 +450,52 @@ document.addEventListener("DOMContentLoaded", () => {
       ? `${assessment.user.firstName} ${assessment.user.lastName}`
       : "Unknown trainee";
 
+    if (gradeSubmissionWrap) {
+      const hasSubmission =
+        Boolean(assessment.submittedAt) ||
+        Boolean(assessment.submissionNotes) ||
+        Boolean(
+          assessment.submissionAttachment &&
+            assessment.submissionAttachment.fileId,
+        );
+
+      gradeSubmissionWrap.hidden = !hasSubmission;
+
+      if (gradeSubmissionMeta) {
+        gradeSubmissionMeta.textContent = assessment.submittedAt
+          ? `Submitted ${new Date(assessment.submittedAt).toLocaleString("en-PH")}`
+          : "Submission details recorded";
+      }
+
+      if (gradeSubmissionNotes) {
+        gradeSubmissionNotes.textContent = assessment.submissionNotes || "";
+        gradeSubmissionNotes.hidden = !assessment.submissionNotes;
+      }
+
+      if (gradeSubmissionActions) {
+        gradeSubmissionActions.replaceChildren();
+
+        if (
+          assessment.submissionAttachment &&
+          assessment.submissionAttachment.fileId
+        ) {
+          const viewSubmissionBtn = document.createElement("button");
+          viewSubmissionBtn.type = "button";
+          viewSubmissionBtn.className = "document-link";
+          viewSubmissionBtn.textContent =
+            assessment.submissionAttachment.filename || "View submitted file";
+          viewSubmissionBtn.addEventListener("click", () =>
+            viewAssessmentAttachment(
+              assessment,
+              viewSubmissionBtn,
+              "submission",
+            ),
+          );
+          gradeSubmissionActions.appendChild(viewSubmissionBtn);
+        }
+      }
+    }
+
     const scoreInput = document.getElementById("gradeScore");
     scoreInput.value = assessment.score ?? "";
     scoreInput.max = assessment.totalScore;
@@ -462,6 +514,8 @@ document.addEventListener("DOMContentLoaded", () => {
     gradeModal.classList.remove("show");
     document.body.classList.remove("modal-open");
     gradeForm.reset();
+    if (gradeSubmissionWrap) gradeSubmissionWrap.hidden = true;
+    if (gradeSubmissionActions) gradeSubmissionActions.replaceChildren();
     selectedAssessmentId = null;
     selectedAssessmentVersion = 0;
     selectedAssessmentRecord = null;
@@ -507,6 +561,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   closeGradeModal.addEventListener("click", closeGradeModalWindow);
   cancelGrade.addEventListener("click", closeGradeModalWindow);
+  gradeModal.addEventListener("click", (event) => {
+    if (event.target === gradeModal) closeGradeModalWindow();
+  });
   if (refreshGradeRecord) {
     refreshGradeRecord.addEventListener("click", refreshSelectedAssessment);
   }
@@ -620,11 +677,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (
-      event.key === "Escape" &&
-      deleteAssessmentModal.classList.contains("show")
-    ) {
+    if (event.key !== "Escape") return;
+
+    if (deleteAssessmentModal.classList.contains("show")) {
       closeDeleteAssessmentModalWindow();
+      return;
+    }
+
+    if (gradeModal.classList.contains("show")) {
+      closeGradeModalWindow();
     }
   });
 
@@ -950,10 +1011,15 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast("Assessment successfully assigned!", "success");
 
       form.reset();
+      const attachmentSummary = document.getElementById(
+        "assessmentAttachmentSummary",
+      );
+      if (attachmentSummary) {
+        attachmentSummary.textContent = "No file selected yet.";
+      }
       closeModal();
 
-      // Reload the assessment register after successful creation.
-      location.reload();
+      await loadAssessments();
     } catch (error) {
       console.error("Assessment creation error:", error);
       showToast(error.message || "Unable to connect to the server.", "error");
