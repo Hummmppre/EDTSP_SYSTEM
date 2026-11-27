@@ -12,6 +12,7 @@ const {
 } = require("../lib/versioning");
 const { notifyRecordUpdated } = require("../lib/realtime");
 const { createEventForActivity } = require("../lib/googleCalendar");
+const { sendCowMaintenanceAssigned } = require("../lib/mailer");
 const {
     listAssignableTrainees,
     checkTraineeEligibility,
@@ -38,11 +39,11 @@ async function resolveAssignableTrainee(value, currentAssignmentId = null) {
         return { error: "Choose a valid trainee." };
     }
 
-    if (currentAssignmentId && String(currentAssignmentId) === String(value)) {
+        if (currentAssignmentId && String(currentAssignmentId) === String(value)) {
         const user = await User.findOne({
             _id: value,
             role: "trainee"
-        }).select("firstName lastName");
+        }).select("firstName lastName email");
 
         return user ? { trainee: user } : { error: "Choose a valid trainee." };
     }
@@ -204,6 +205,15 @@ const createCow = async (req, res) => {
 
         await cow.populate("assignedTrainee", "firstName lastName");
 
+        if (assignedTrainee && assignedTrainee.email) {
+            await sendCowMaintenanceAssigned({
+                to: assignedTrainee.email,
+                name: `${assignedTrainee.firstName} ${assignedTrainee.lastName}`,
+                cowId: cow.cowId,
+                cowName: cow.name
+            });
+        }
+
         return res.status(201).json({
             success: true,
             message: "Cow record saved.",
@@ -337,6 +347,8 @@ const updateCow = async (req, res) => {
             updates.notes = notes;
         }
 
+        let newlyAssignedTrainee = null;
+
         if (body.assignedTrainee !== undefined) {
             const raw = cleanText(body.assignedTrainee);
 
@@ -356,6 +368,13 @@ const updateCow = async (req, res) => {
                 }
 
                 updates.assignedTrainee = resolved.trainee._id;
+
+                if (
+                    !existing.assignedTrainee ||
+                    String(existing.assignedTrainee) !== String(resolved.trainee._id)
+                ) {
+                    newlyAssignedTrainee = resolved.trainee;
+                }
             }
         }
 
@@ -382,6 +401,15 @@ const updateCow = async (req, res) => {
             version: currentVersionOf(updated),
             actorId: req.user && req.user.id
         });
+
+        if (newlyAssignedTrainee && newlyAssignedTrainee.email) {
+            await sendCowMaintenanceAssigned({
+                to: newlyAssignedTrainee.email,
+                name: `${newlyAssignedTrainee.firstName} ${newlyAssignedTrainee.lastName}`,
+                cowId: updated.cowId,
+                cowName: updated.name
+            });
+        }
 
         return res.status(200).json({
             success: true,
@@ -515,7 +543,19 @@ const createActivity = async (req, res) => {
         });
 
         await activity.populate("cow", "cowId name");
-        await activity.populate("assignedTrainee", "firstName lastName");
+        await activity.populate("assignedTrainee", "firstName lastName email");
+
+        if (activity.assignedTrainee && activity.assignedTrainee.email) {
+            await sendCowMaintenanceAssigned({
+                to: activity.assignedTrainee.email,
+                name: `${activity.assignedTrainee.firstName} ${activity.assignedTrainee.lastName}`,
+                cowId: cow.cowId,
+                cowName: cow.name,
+                activityType: activity.type,
+                description: activity.description,
+                scheduledFor: activity.scheduledFor
+            });
+        }
 
         let calendarSynced = false;
         let calendarWarning = "";

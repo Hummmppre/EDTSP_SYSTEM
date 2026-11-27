@@ -1,4 +1,5 @@
 const SystemSettings = require("../models/SystemSettings");
+const User = require("../models/User");
 const { resolveField } = require("./integrationCredentials");
 
 const BREVO_ENDPOINT = "https://api.brevo.com/v3/smtp/email";
@@ -371,6 +372,142 @@ async function sendPasswordResetEmail({ to, name, resetUrl, expiresMinutes = 60,
     return sendEmail({ to, subject, text, html, replyTo });
 }
 
+async function getActiveAdminEmails() {
+    const admins = await User.find({ role: "admin", status: "active" })
+        .select("email")
+        .lean();
+
+    return [...new Set(
+        admins
+            .map(admin => String(admin.email || "").trim().toLowerCase())
+            .filter(Boolean)
+    )];
+}
+
+async function sendToActiveAdmins({ subject, text, html, replyTo }) {
+    try {
+        const recipients = await getActiveAdminEmails();
+
+        if (!recipients.length) {
+            console.warn(`[mailer] No active admin recipients for "${subject}" — skipped.`);
+            return { sent: false, sentCount: 0, total: 0, error: "No active administrators." };
+        }
+
+        const results = await Promise.all(
+            recipients.map(to => sendEmail({ to, subject, text, html, replyTo }))
+        );
+        const sentCount = results.filter(result => result && result.sent).length;
+
+        return {
+            sent: sentCount > 0,
+            sentCount,
+            total: recipients.length
+        };
+    } catch (error) {
+        console.error(`[mailer] Failed to notify admins for "${subject}": ${error.message}`);
+        return { sent: false, sentCount: 0, total: 0, error: error.message };
+    }
+}
+
+async function sendAdminApplicationSubmitted({
+    applicantName,
+    applicantEmail,
+    program,
+    batch,
+    submittedAt
+}) {
+    const { text, html } = buildMessageContent({
+        heading: "Hello Administrator,",
+        facts: [
+            { label: "Applicant", value: applicantName || "" },
+            { label: "Email", value: applicantEmail || "" },
+            { label: "Program", value: program || "" },
+            { label: "Batch", value: batch || "" },
+            { label: "Submitted", value: formatDate(submittedAt) }
+        ].filter(fact => fact.value),
+        message: "A trainee has submitted a new training application for review.",
+        nextStep: "Next step: sign in to the administrator portal and open Applications to review and record a decision."
+    });
+
+    return sendToActiveAdmins({
+        subject: `New EDTSP application — ${applicantName || applicantEmail || "Trainee"}`,
+        text,
+        html,
+        replyTo: applicantEmail || undefined
+    });
+}
+
+async function sendAdminAssessmentSubmitted({
+    traineeName,
+    traineeEmail,
+    assessmentTitle,
+    subject,
+    submittedAt,
+    submissionNotes
+}) {
+    const trimmedNotes = String(submissionNotes || "").trim();
+    const { text, html } = buildMessageContent({
+        heading: "Hello Administrator,",
+        facts: [
+            { label: "Trainee", value: traineeName || "" },
+            { label: "Email", value: traineeEmail || "" },
+            { label: "Assessment", value: assessmentTitle || "" },
+            { label: "Subject", value: subject || "" },
+            { label: "Submitted", value: formatDate(submittedAt) }
+        ].filter(fact => fact.value),
+        message: trimmedNotes
+            ? `Trainee submission notes:\n${trimmedNotes}`
+            : "A trainee has submitted an assessment for grading.",
+        nextStep: "Next step: sign in to the administrator portal and open Assessments to review and grade this submission."
+    });
+
+    return sendToActiveAdmins({
+        subject: `EDTSP assessment submitted — ${assessmentTitle} (${traineeName || "Trainee"})`,
+        text,
+        html,
+        replyTo: traineeEmail || undefined
+    });
+}
+
+async function sendCowMaintenanceAssigned({
+    to,
+    name,
+    cowId,
+    cowName,
+    activityType,
+    description,
+    scheduledFor,
+    replyTo
+}) {
+    const firstName = firstNameOf(name);
+    const cowLabel = cowId ? `${cowName || "Animal"} (${cowId})` : (cowName || "");
+    const isActivity = Boolean(activityType);
+
+    const { text, html } = buildMessageContent({
+        heading: `Hello ${firstName},`,
+        facts: [
+            { label: "Cow", value: cowLabel },
+            { label: "Activity", value: activityType || "" },
+            { label: "Scheduled", value: formatDate(scheduledFor) },
+            { label: "Details", value: description || "" }
+        ].filter(fact => fact.value),
+        message: isActivity
+            ? "A cow maintenance activity has been assigned to your trainee account."
+            : "A cow has been assigned to your trainee account for daily care and maintenance.",
+        nextStep: "Next step: sign in to the portal and open Cow maintenance to view your assigned animal and care schedule."
+    });
+
+    return sendEmail({
+        to,
+        subject: isActivity
+            ? `New EDTSP cow maintenance activity — ${cowLabel || activityType}`
+            : `EDTSP cow assigned — ${cowLabel || "Cow maintenance"}`,
+        text,
+        html,
+        replyTo
+    });
+}
+
 module.exports = {
     sendEmail,
     sendPasswordResetEmail,
@@ -378,5 +515,8 @@ module.exports = {
     sendApplicationReceived,
     sendWelcomeEmail,
     sendAssessmentAssigned,
-    sendAssessmentGraded
+    sendAssessmentGraded,
+    sendAdminApplicationSubmitted,
+    sendAdminAssessmentSubmitted,
+    sendCowMaintenanceAssigned
 };

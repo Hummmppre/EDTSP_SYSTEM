@@ -5,7 +5,10 @@ const TraineeProfile = require("../models/TraineeProfile");
 const Program = require("../models/Program");
 const Batch = require("../models/Batch");
 const TrainingApplication = require("../models/TrainingApplication");
-const { sendApplicationReceived } = require("../lib/mailer");
+const {
+    sendApplicationReceived,
+    sendAdminApplicationSubmitted
+} = require("../lib/mailer");
 const {
     DOCUMENT_LABELS,
     REQUIRED_DOCUMENT_TYPES,
@@ -559,19 +562,30 @@ const submitApplication = async (req, res) => {
         await attachFilesToApplication(storedFileIds, application._id);
 
         // Email problems never fail the submission.
-        const mail = await sendApplicationReceived({
-            to: email,
-            name: `${application.firstName} ${application.lastName}`,
-            program: program.name,
-            batch: batch.label,
-            submittedAt: application.submittedAt
-        });
+        const applicantName = `${application.firstName} ${application.lastName}`;
+        const [mail, adminMail] = await Promise.all([
+            sendApplicationReceived({
+                to: email,
+                name: applicantName,
+                program: program.name,
+                batch: batch.label,
+                submittedAt: application.submittedAt
+            }),
+            sendAdminApplicationSubmitted({
+                applicantName,
+                applicantEmail: email,
+                program: program.name,
+                batch: batch.label,
+                submittedAt: application.submittedAt
+            })
+        ]);
 
         return res.status(201).json({
             success: true,
             message: "Application submitted. We will email you once a decision is made.",
             application,
-            mail
+            mail,
+            adminMail
         });
 
     } catch (error) {

@@ -100,7 +100,7 @@ async function listAssignableTrainees() {
 async function checkTraineeEligibility(userId) {
     const [user, profile] = await Promise.all([
         User.findOne({ _id: userId, role: "trainee" })
-            .select("firstName lastName")
+            .select("firstName lastName email")
             .lean(),
         TraineeProfile.findOne({ user: userId })
             .select("enrollmentStatus")
