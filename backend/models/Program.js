@@ -16,6 +16,21 @@ const programSchema = new mongoose.Schema(
             trim: true
         },
 
+        // Shown to trainees on the enrollment page before they apply.
+        duration: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 120
+        },
+
+        eligibility: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 2000
+        },
+
         fee: {
             type: Number,
             required: true,

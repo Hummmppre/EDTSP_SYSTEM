@@ -7,6 +7,9 @@
     <title>Apply for training | EDTSP</title>
 
     <link rel="stylesheet" href="../css/portal.css" />
+    <script src="http://localhost:5000/socket.io/socket.io.js" defer></script>
+    <script src="../js/realtime.js" defer></script>
+    <script src="../js/enrollment-gate.js" defer></script>
     <script src="../js/dashboard.js" defer></script>
     <script src="../js/notifications.js" defer></script>
     <script src="../js/apply.js" defer></script>
@@ -37,7 +40,11 @@
         <nav class="nav" aria-label="Main">
           <p class="nav__label">Training</p>
 
-          <a class="nav__link" href="dashboard.html">
+          <a
+            class="nav__link"
+            href="dashboard.html"
+            data-requires-enrollment
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="4" y="4" width="7" height="7" rx="1" />
               <rect x="13" y="4" width="7" height="7" rx="1" />
@@ -47,7 +54,11 @@
             <span>Home</span>
           </a>
 
-          <a class="nav__link" href="assessments.html">
+          <a
+            class="nav__link"
+            href="assessments.html"
+            data-requires-enrollment
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="5" y="5" width="14" height="16" rx="2" />
               <path d="M9 5V3.5h6V5" />
@@ -56,7 +67,11 @@
             <span>Assessments</span>
           </a>
 
-          <a class="nav__link" href="payments.html">
+          <a
+            class="nav__link"
+            href="payments.html"
+            data-requires-enrollment
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21Z" />
               <path d="M9 8h6M9 12h6" />
@@ -64,7 +79,11 @@
             <span>Payment balance</span>
           </a>
 
-          <a class="nav__link" href="cow-maintenance.html">
+          <a
+            class="nav__link"
+            href="cow-maintenance.html"
+            data-requires-enrollment
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 9V7.5A2.5 2.5 0 0 1 8.5 5" />
               <path d="M18 9V7.5A2.5 2.5 0 0 0 15.5 5" />
@@ -247,9 +266,11 @@
         <main class="page">
           <header class="page__head">
             <div>
-              <h1>Apply for training</h1>
+              <h1>Program enrollment</h1>
               <p class="page__deck">
-                Submit your details for review. One application at a time.
+                Welcome to Esperon Dairy Training. Choose a program, review its
+                requirements, and apply. Your dashboard unlocks after the
+                training office approves your application.
               </p>
             </div>
           </header>
@@ -300,6 +321,30 @@
                   <h2 id="start-title" tabindex="-1">Ready to apply?</h2>
                   <span class="panel__meta">Application</span>
                 </header>
+
+                <div class="enrollment-welcome">
+                  <h3>Welcome to Esperon Dairy Training</h3>
+                  <p>
+                    Choose the program that fits your goals, review its
+                    eligibility requirements, then apply. The training office
+                    reviews every application before your portal opens.
+                  </p>
+                </div>
+
+                <div class="program-picker" id="programPicker">
+                  <div class="program-picker__head">
+                    <h3>Available programs</h3>
+                    <p class="field__hint">
+                      Review the duration and eligibility requirements before
+                      applying.
+                    </p>
+                  </div>
+                  <div
+                    class="program-list"
+                    id="programCards"
+                    aria-live="polite"
+                  ></div>
+                </div>
 
                 <div class="start__outcome" id="startOutcome" hidden>
                   <div class="start__outcome-head">

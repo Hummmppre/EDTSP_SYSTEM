@@ -170,4 +170,36 @@ document.addEventListener("DOMContentLoaded", () => {
         console.error("Pending application badge error:", error);
       });
   }
+
+  // New trainee badge in the sidebar. Opening the Trainees page clears it, so
+  // the count only flags registrations since the administrator's last visit.
+  const newTraineeBadges = document.querySelectorAll(
+    "[data-new-trainee-count]"
+  );
+  const onTraineesPage = window.location.pathname.endsWith("trainees.html");
+
+  if (onTraineesPage) {
+    fetch("http://localhost:5000/api/admin/trainees/mark-seen", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch((error) => {
+      console.error("Mark trainees seen error:", error);
+    });
+  } else if (newTraineeBadges.length) {
+    fetch("http://localhost:5000/api/admin/trainees/new-count", {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!data || !data.success) return;
+
+        newTraineeBadges.forEach((badge) => {
+          badge.textContent = String(data.count);
+          badge.hidden = data.count === 0;
+        });
+      })
+      .catch((error) => {
+        console.error("New trainee badge error:", error);
+      });
+  }
 });

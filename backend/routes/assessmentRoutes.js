@@ -27,9 +27,18 @@ const {
 } = require("../middleware/authMiddleware");
 
 const { apiWriteLimiter } = require("../middleware/rateLimiters");
+const {
+    requireEnrolledTrainee
+} = require("../middleware/enrollmentMiddleware");
 
 // TRAINEE ROUTE
-router.get("/me", protect, traineeOnly, getMyAssessments);
+router.get(
+    "/me",
+    protect,
+    traineeOnly,
+    requireEnrolledTrainee,
+    getMyAssessments
+);
 
 
 // ADMIN ROUTES

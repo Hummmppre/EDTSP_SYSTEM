@@ -161,6 +161,56 @@ const getTrainees = async (req, res) => {
     }
 };
 
+// ADMIN: trainees registered since this administrator last opened the
+// Trainees page, for the sidebar badge
+const getNewTraineeCount = async (req, res) => {
+    try {
+        const admin = await User.findById(req.user.id)
+            .select("traineesSeenAt")
+            .lean();
+
+        const filter = { role: "trainee" };
+
+        if (admin && admin.traineesSeenAt) {
+            filter.createdAt = { $gt: admin.traineesSeenAt };
+        }
+
+        const count = await User.countDocuments(filter);
+
+        return res.status(200).json({ success: true, count });
+
+    } catch (error) {
+        console.error("New trainee count error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to retrieve the new trainee count."
+        });
+    }
+};
+
+// ADMIN: clear the new-trainee badge after the Trainees page is opened
+const markTraineesSeen = async (req, res) => {
+    try {
+        const seenAt = new Date();
+
+        await User.updateOne(
+            { _id: req.user.id },
+            { $set: { traineesSeenAt: seenAt } }
+        );
+
+        return res.status(200).json({ success: true, seenAt });
+
+    } catch (error) {
+        console.error("Mark trainees seen error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to update the trainee notification state."
+        });
+    }
+};
+
 // ADMIN: update the details an administrator owns on a trainee record
 const updateTrainee = async (req, res) => {
     try {
@@ -405,6 +455,8 @@ const deleteTrainee = async (req, res) => {
 
 module.exports = {
     getTrainees,
+    getNewTraineeCount,
+    markTraineesSeen,
     loadTraineeRows,
     updateTrainee,
     deleteTrainee

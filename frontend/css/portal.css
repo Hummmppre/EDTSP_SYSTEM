@@ -5964,3 +5964,124 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   padding: 3px 10px;
   font-size: 11px;
 }
+
+/* =============================
+   ENROLLMENT GATE
+   ============================= */
+
+/* Hidden until the gate confirms an approved enrollment, or while locked. */
+html[data-enrollment="checking"] [data-requires-enrollment],
+html[data-enrollment="locked"] [data-requires-enrollment] {
+  display: none !important;
+}
+
+.enrollment-welcome {
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.enrollment-welcome h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.enrollment-welcome p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.program-picker {
+  margin: 0 0 18px;
+}
+
+.program-picker__head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.program-picker__head p {
+  margin: 0;
+}
+
+.program-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.program-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.program-card__title {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.program-card__description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.program-card__facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.program-card__facts dt {
+  color: var(--muted-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.program-card__facts dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.program-card__apply {
+  margin-top: auto;
+  width: 100%;
+}
+
+.enrollment-notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #ecd3a4;
+  border-radius: 12px;
+  background: var(--warning-soft);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.enrollment-notice strong {
+  font-weight: 700;
+}
+
+@media (max-width: 620px) {
+  .program-list {
+    grid-template-columns: 1fr;
+  }
+}

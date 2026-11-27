@@ -12,6 +12,7 @@ const {
 const { getMyPayments } = require("../controllers/paymentController");
 
 const { protect, adminOnly, traineeOnly } = require("../middleware/authMiddleware");
+const { requireEnrolledTrainee } = require("../middleware/enrollmentMiddleware");
 const { apiWriteLimiter } = require("../middleware/rateLimiters");
 
 // /api/admin/payments
@@ -50,7 +51,13 @@ adminPaymentRoutes.delete(
 // /api/trainee/payments
 const traineePaymentRoutes = express.Router();
 
-traineePaymentRoutes.get("/", protect, traineeOnly, getMyPayments);
+traineePaymentRoutes.get(
+    "/",
+    protect,
+    traineeOnly,
+    requireEnrolledTrainee,
+    getMyPayments
+);
 
 module.exports = {
     adminPaymentRoutes,

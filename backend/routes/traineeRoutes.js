@@ -4,6 +4,7 @@ const router = express.Router();
 
 const {
     getMyProfile,
+    getMyEnrollment,
     updateMyProfile,
     getMyAvatar,
     uploadMyAvatar
@@ -19,6 +20,9 @@ const {
     apiWriteLimiter,
     traineeUploadLimiter
 } = require("../middleware/rateLimiters");
+
+// The enrollment gate state used by the trainee pages.
+router.get("/enrollment", protect, traineeOnly, getMyEnrollment);
 
 // Retrieve the logged-in trainee's profile
 router.get("/me", protect, traineeOnly, getMyProfile);

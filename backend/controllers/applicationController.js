@@ -200,6 +200,8 @@ const getOpenBatches = async (req, res) => {
                 _id: program._id,
                 name: program.name,
                 description: program.description,
+                duration: program.duration || "",
+                eligibility: program.eligibility || "",
                 fee: program.fee,
                 batches: programBatches
             };

@@ -95,18 +95,26 @@ function initRealtime(httpServer) {
 function notifyRecordUpdated({ resource, id, version, actorId } = {}) {
   if (!io || !WATCHABLE_RESOURCES.has(resource) || !id) return;
 
+  const payload = {
+    resource,
+    id: String(id),
+    version: version === undefined ? null : version,
+    changedAt: new Date().toISOString()
+  };
+
   let targets = io.to(recordRoom(resource, String(id)));
 
   if (actorId) {
     targets = targets.except(`user:${actorId}`);
   }
 
-  targets.emit("record:updated", {
-    resource,
-    id: String(id),
-    version: version === undefined ? null : version,
-    changedAt: new Date().toISOString()
-  });
+  targets.emit("record:updated", payload);
+
+  // A trainee's own sockets need to know when an approval or activation
+  // changes their enrollment, so the portal can unlock without a reload.
+  if (resource === "trainee") {
+    io.to(`user:${String(id)}`).emit("record:updated", payload);
+  }
 }
 
 module.exports = {

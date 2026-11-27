@@ -12,6 +12,7 @@ const {
 const { getMyCowMaintenance } = require("../controllers/cowController");
 
 const { protect, adminOnly, traineeOnly } = require("../middleware/authMiddleware");
+const { requireEnrolledTrainee } = require("../middleware/enrollmentMiddleware");
 const { apiWriteLimiter } = require("../middleware/rateLimiters");
 
 // /api/admin/cows
@@ -44,7 +45,13 @@ adminCowRoutes.post(
 // /api/trainee/cows
 const traineeCowRoutes = express.Router();
 
-traineeCowRoutes.get("/", protect, traineeOnly, getMyCowMaintenance);
+traineeCowRoutes.get(
+    "/",
+    protect,
+    traineeOnly,
+    requireEnrolledTrainee,
+    getMyCowMaintenance
+);
 
 module.exports = {
     adminCowRoutes,

@@ -48,6 +48,13 @@ const userSchema = new mongoose.Schema(
             default: "active"
         },
 
+        // When an administrator last opened the Trainees page. Drives the
+        // sidebar badge that flags trainees registered since that visit.
+        traineesSeenAt: {
+            type: Date,
+            default: null
+        },
+
         // The image itself lives in GridFS; only its identity is kept here.
         avatar: {
             fileId: {

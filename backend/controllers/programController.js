@@ -119,7 +119,8 @@ const getPrograms = async (req, res) => {
 // ADMIN: Create a program, optionally with its first batch
 const createProgram = async (req, res) => {
     try {
-        const { name, description, fee, firstBatch } = req.body || {};
+        const { name, description, duration, eligibility, fee, firstBatch } =
+            req.body || {};
 
         if (!name || !String(name).trim() || !description || !String(description).trim()) {
             return res.status(400).json({
@@ -132,6 +133,23 @@ const createProgram = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Please provide a valid training fee."
+            });
+        }
+
+        if (duration !== undefined && String(duration).trim().length > 120) {
+            return res.status(400).json({
+                success: false,
+                message: "Duration must be 120 characters or fewer."
+            });
+        }
+
+        if (
+            eligibility !== undefined &&
+            String(eligibility).trim().length > 2000
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Eligibility requirements must be 2000 characters or fewer."
             });
         }
 
@@ -181,6 +199,8 @@ const createProgram = async (req, res) => {
         const program = await Program.create({
             name: String(name).trim(),
             description: String(description).trim(),
+            duration: duration === undefined ? "" : String(duration).trim(),
+            eligibility: eligibility === undefined ? "" : String(eligibility).trim(),
             fee: Number(fee),
             status: "Open",
             createdBy: req.user.id
@@ -291,7 +311,8 @@ const updateProgram = async (req, res) => {
         }
 
         const previousStatus = program.status;
-        const { name, description, fee, status } = req.body || {};
+        const { name, description, duration, eligibility, fee, status } =
+            req.body || {};
         const updates = {};
 
         if (name !== undefined) {
@@ -312,6 +333,28 @@ const updateProgram = async (req, res) => {
                 });
             }
             updates.description = String(description).trim();
+        }
+
+        if (duration !== undefined) {
+            if (String(duration).trim().length > 120) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Duration must be 120 characters or fewer."
+                });
+            }
+
+            updates.duration = String(duration).trim();
+        }
+
+        if (eligibility !== undefined) {
+            if (String(eligibility).trim().length > 2000) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Eligibility requirements must be 2000 characters or fewer."
+                });
+            }
+
+            updates.eligibility = String(eligibility).trim();
         }
 
         if (fee !== undefined) {

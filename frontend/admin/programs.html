@@ -56,6 +56,7 @@
               />
             </svg>
             <span>Trainees</span>
+            <span class="nav__badge" data-new-trainee-count hidden>0</span>
           </a>
 
           <a class="nav__link" href="applications.html">
@@ -388,6 +389,30 @@
             <div class="field field--full">
               <label for="programDescription">Description</label>
               <textarea id="programDescription" required></textarea>
+            </div>
+
+            <div class="field">
+              <label for="programDuration"
+                >Duration <span class="field__hint">(optional)</span></label
+              >
+              <input
+                id="programDuration"
+                type="text"
+                maxlength="120"
+                placeholder="e.g. 12 weeks"
+              />
+            </div>
+
+            <div class="field field--full">
+              <label for="programEligibility"
+                >Eligibility requirements
+                <span class="field__hint">(optional)</span></label
+              >
+              <textarea
+                id="programEligibility"
+                maxlength="2000"
+                placeholder="Who can apply, requirements, and documents to prepare"
+              ></textarea>
             </div>
 
             <div class="field">

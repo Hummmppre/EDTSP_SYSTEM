@@ -9,6 +9,7 @@ const {
     versionFilter
 } = require("../lib/versioning");
 const { notifyRecordUpdated } = require("../lib/realtime");
+const { getEnrollmentAccess } = require("../lib/enrollmentAccess");
 const {
     validateAvatar,
     storeAvatar,
@@ -236,8 +237,30 @@ const uploadMyAvatar = async (req, res) => {
     }
 };
 
+// GET: The caller's current enrollment gate state. The trainee pages use this
+// to redirect unenrolled accounts before showing the training modules.
+const getMyEnrollment = async (req, res) => {
+    try {
+        const enrollment = await getEnrollmentAccess(req.user.id);
+
+        return res.status(200).json({
+            success: true,
+            enrollment
+        });
+
+    } catch (error) {
+        console.error("Get trainee enrollment error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to verify your enrollment."
+        });
+    }
+};
+
 module.exports = {
     getMyProfile,
+    getMyEnrollment,
     updateMyProfile,
     getMyAvatar,
     uploadMyAvatar

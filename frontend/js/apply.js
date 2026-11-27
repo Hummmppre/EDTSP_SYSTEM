@@ -158,6 +158,7 @@
     confirmWithdraw: document.getElementById("confirmWithdraw"),
     start: document.getElementById("startPanel"),
     startTitle: document.getElementById("start-title"),
+    programCards: document.getElementById("programCards"),
     startOutcome: document.getElementById("startOutcome"),
     startOutcomeBadge: document.getElementById("startOutcomeBadge"),
     startOutcomeDate: document.getElementById("startOutcomeDate"),
@@ -1991,6 +1992,84 @@
     );
   }
 
+  function renderProgramCards() {
+    const container = elements.programCards;
+
+    if (!container) return;
+
+    container.innerHTML = "";
+
+    const programs = listedPrograms();
+
+    if (!programs.length) {
+      const empty = document.createElement("p");
+      empty.className = "field__hint";
+      empty.textContent =
+        "No programs are open for application right now. Check back with the training office.";
+      container.append(empty);
+      return;
+    }
+
+    programs.forEach((program) => {
+      const card = document.createElement("article");
+      card.className = "program-card";
+
+      const title = document.createElement("h4");
+      title.className = "program-card__title";
+      title.textContent = program.name;
+
+      const description = document.createElement("p");
+      description.className = "program-card__description";
+      description.textContent = program.description;
+
+      const facts = document.createElement("dl");
+      facts.className = "program-card__facts";
+
+      const availableBatches = (program.batches || []).filter(
+        (batch) => batch.filledCount < batch.slotCapacity,
+      );
+
+      [
+        ["Duration", program.duration || "To be announced"],
+        [
+          "Eligibility",
+          program.eligibility ||
+            "No specific requirements listed. Contact the training office for details."
+        ],
+        [
+          "Training fee",
+          `₱${Number(program.fee || 0).toLocaleString("en-PH")}`
+        ],
+        [
+          "Open batches",
+          String(availableBatches.length)
+        ]
+      ].forEach(([label, value]) => {
+        const row = document.createElement("div");
+        const term = document.createElement("dt");
+        const detail = document.createElement("dd");
+
+        term.textContent = label;
+        detail.textContent = value;
+
+        row.append(term, detail);
+        facts.append(row);
+      });
+
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "btn btn--primary program-card__apply";
+      apply.textContent = availableBatches.length
+        ? "Apply for Program"
+        : "All batches are full";
+      apply.disabled = !availableBatches.length;
+      apply.addEventListener("click", () => startApplication(program._id));
+
+      card.append(title, description, facts, apply);
+      container.append(card);
+    });
+  }
+
   function renderProgramOptions() {
     const previous = elements.program.value;
 
@@ -2780,7 +2859,7 @@
       );
     } else if (application && application.status === "Under review") {
       setStatusMessage(
-        "Application under review",
+        "Your Application is under Review",
         `The training office is reviewing your application. The decision will be emailed to ${messageEmail}.`,
       );
     } else if (application && application.status === "Approved") {
@@ -2876,6 +2955,7 @@
     const reason = startBlockReason();
     const noBatches = state.canApply && !listedPrograms().length;
 
+    renderProgramCards();
     renderStartOutcome();
 
     elements.startApplyBtn.textContent = draft
@@ -2964,7 +3044,7 @@
     );
   }
 
-  function openForm({ draft = null } = {}) {
+  function openForm({ draft = null, programId = "" } = {}) {
     setDateOfBirthMax();
     resetApplicationForm();
     renderProgramOptions();
@@ -2990,6 +3070,22 @@
     }
 
     applyDraftValues(draft);
+
+    // A program card chooses the program for this application, even when an
+    // older draft exists. The first batch with a free slot is preselected; the
+    // applicant can still change either field on the Training choice step.
+    if (programId && optionExists(elements.program, programId)) {
+      elements.program.value = programId;
+      fillBatchOptions(programId);
+
+      const firstAvailable = Array.from(elements.batch.options).find(
+        (option) => option.value && !option.disabled,
+      );
+
+      if (firstAvailable) {
+        elements.batch.value = firstAvailable.value;
+      }
+    }
 
     if (draft) {
       void restoreAddressSelections(saved);
@@ -3077,7 +3173,7 @@
     }
   }
 
-  async function startApplication() {
+  async function startApplication(preferredProgramId = "") {
     const label = elements.startApplyBtn.textContent;
 
     elements.startApplyBtn.disabled = true;
@@ -3107,7 +3203,7 @@
     }
 
     elements.startApplyBtn.textContent = label;
-    openForm({ draft: state.draft });
+    openForm({ draft: state.draft, programId: preferredProgramId });
   }
 
   async function refresh() {
@@ -3180,7 +3276,7 @@
     goToStep(state.step - 1);
   });
 
-  elements.startApplyBtn.addEventListener("click", startApplication);
+  elements.startApplyBtn.addEventListener("click", () => startApplication());
 
   function closeStartOverModal() {
     elements.startOverModal.classList.remove("show");
@@ -3409,6 +3505,12 @@
   if (initialParams.get("apply") === "1") {
     state.deepLink = true;
   }
+
+  // An approval that arrives while this page is open unlocks the portal and
+  // updates the application status without a reload.
+  document.addEventListener("edtsp:enrollment", () => {
+    if (state.loaded) void refresh();
+  });
 
   window.addEventListener("pagehide", saveDraft);
 

@@ -190,12 +190,42 @@ document.querySelectorAll(".toggle-password").forEach((button) => {
 // REDIRECT USER BY ROLE
 // =============================
 
-function redirectByRole(role) {
+async function traineeLandingPath() {
+  const token =
+    localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
+
+  if (!token) return "trainee/apply.html";
+
+  try {
+    const response = await fetch(
+      "http://localhost:5000/api/trainee/enrollment",
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+
+    if (!response.ok) return "trainee/apply.html";
+
+    const data = await response.json();
+
+    return data.success && data.enrollment && data.enrollment.enrolled
+      ? "trainee/dashboard.html"
+      : "trainee/apply.html";
+
+  } catch (error) {
+    // The gate on the target page repeats this check, so a failed lookup can
+    // safely fall back to the application page.
+    return "trainee/apply.html";
+  }
+}
+
+async function redirectByRole(role) {
   if (role === "admin") {
     window.location.href = "admin/dashboard.html";
-  } else {
-    window.location.href = "trainee/dashboard.html";
+    return;
   }
+
+  window.location.href = await traineeLandingPath();
 }
 
 // =============================
@@ -569,7 +599,7 @@ if (registerForm) {
       );
 
       setTimeout(() => {
-        window.location.href = "trainee/dashboard.html";
+        void redirectByRole("trainee");
       }, 2000);
     } catch (error) {
       console.error("Registration Error:", error);

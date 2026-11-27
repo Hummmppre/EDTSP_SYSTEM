@@ -33,6 +33,8 @@ document.addEventListener("DOMContentLoaded", () => {
         programForm: document.getElementById("programForm"),
         programName: document.getElementById("programName"),
         programDescription: document.getElementById("programDescription"),
+        programDuration: document.getElementById("programDuration"),
+        programEligibility: document.getElementById("programEligibility"),
         programFee: document.getElementById("programFee"),
         programStatusField: document.getElementById("programStatusField"),
         programStatus: document.getElementById("programStatus"),
@@ -254,6 +256,11 @@ document.addEventListener("DOMContentLoaded", () => {
         facts.className = "facts";
 
         [
+            ["Duration", program.duration || "To be announced"],
+            [
+                "Eligibility",
+                program.eligibility || "No specific requirements listed"
+            ],
             ["Training fee", formatMoney(program.fee)],
             ["Batches", String(program.batches.length)],
             [
@@ -385,6 +392,8 @@ document.addEventListener("DOMContentLoaded", () => {
         elements.programModalTitle.textContent = "Edit program";
         elements.programName.value = program.name;
         elements.programDescription.value = program.description;
+        elements.programDuration.value = program.duration || "";
+        elements.programEligibility.value = program.eligibility || "";
         elements.programFee.value = program.fee;
         elements.programStatus.value = program.status;
         elements.programStatusField.hidden = false;
@@ -399,6 +408,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const isCreate = !state.editingProgramId;
         const name = elements.programName.value.trim();
         const description = elements.programDescription.value.trim();
+        const duration = elements.programDuration.value.trim();
+        const eligibility = elements.programEligibility.value.trim();
         const fee = Number(elements.programFee.value);
         const firstLabel = elements.firstBatchLabel.value.trim();
         const firstCapacity = Number(elements.firstBatchCapacity.value);
@@ -469,7 +480,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        const payload = { name, description, fee };
+        const payload = { name, description, duration, eligibility, fee };
 
         if (isCreate) {
             payload.firstBatch = {

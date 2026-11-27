@@ -824,25 +824,45 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
         const notifyList = notify.querySelector("[data-notify-list]");
         const notifyDot = notify.querySelector("[data-notify-dot]");
 
+        function badgeEntry(badge, describe) {
+            const count = Number((badge.textContent || "").trim());
+
+            if (!Number.isFinite(count) || count <= 0) return null;
+
+            const link = badge.closest("a.nav__link");
+            const label = link
+                ? link.querySelector("span:not(.nav__badge)")
+                : null;
+            const name = label ? label.textContent.trim() : "";
+
+            return {
+                href: link ? link.getAttribute("href") : "applications.html",
+                title: describe.title(name),
+                note: describe.note(count)
+            };
+        }
+
         function notificationEntries() {
             const entries = [];
 
             document.querySelectorAll("[data-pending-count]").forEach(badge => {
-                const count = Number((badge.textContent || "").trim());
-
-                if (!Number.isFinite(count) || count <= 0) return;
-
-                const link = badge.closest("a.nav__link");
-                const label = link
-                    ? link.querySelector("span:not(.nav__badge)")
-                    : null;
-                const name = label ? label.textContent.trim() : "Applications";
-
-                entries.push({
-                    href: link ? link.getAttribute("href") : "applications.html",
-                    title: `${name} awaiting review`,
-                    note: `${count} ${count === 1 ? "item needs" : "items need"} a decision.`
+                const entry = badgeEntry(badge, {
+                    title: name => `${name || "Applications"} awaiting review`,
+                    note: count =>
+                        `${count} ${count === 1 ? "item needs" : "items need"} a decision.`
                 });
+
+                if (entry) entries.push(entry);
+            });
+
+            document.querySelectorAll("[data-new-trainee-count]").forEach(badge => {
+                const entry = badgeEntry(badge, {
+                    title: name => `${name || "Trainees"} registered recently`,
+                    note: count =>
+                        `${count} new ${count === 1 ? "trainee" : "trainees"} since your last visit.`
+                });
+
+                if (entry) entries.push(entry);
             });
 
             return entries;
@@ -929,15 +949,17 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
             }
         });
 
-        document.querySelectorAll("[data-pending-count]").forEach(badge => {
-            notifyObserver.observe(badge, {
-                childList: true,
-                characterData: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ["hidden"]
+        document
+            .querySelectorAll("[data-pending-count], [data-new-trainee-count]")
+            .forEach(badge => {
+                notifyObserver.observe(badge, {
+                    childList: true,
+                    characterData: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ["hidden"]
+                });
             });
-        });
 
         notifyDot.hidden = notificationEntries().length === 0;
     }
