@@ -831,6 +831,9 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     openApplicationFromRow(row);
   });
+  if (elements.exportBtn) {
+    elements.exportBtn.addEventListener("click", exportCsv);
+  }
   elements.confirm.addEventListener("click", submitDecision);
   elements.cancel.addEventListener("click", closeModal);
   elements.close.addEventListener("click", closeModal);

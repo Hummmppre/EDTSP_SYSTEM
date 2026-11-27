@@ -1619,6 +1619,7 @@ svg {
   padding: 0 34px 0 12px;
   font-size: 12.5px;
   color: var(--ink-2);
+  -webkit-appearance: none;
   appearance: none;
   cursor: pointer;
   background: var(--surface);
@@ -1955,6 +1956,7 @@ svg {
 }
 
 .field select {
+  -webkit-appearance: none;
   appearance: none;
   padding-inline-end: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2369715f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -4916,7 +4918,11 @@ a.ledger__cell.kpi-card--featured:focus-visible {
 
 .select select {
   height: 40px;
+  padding: 8px 34px 8px 12px;
   font-size: 12.5px;
+  line-height: 1.4;
+  -webkit-appearance: none;
+  appearance: none;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -5112,6 +5118,7 @@ a.ledger__cell.kpi-card--featured:focus-visible {
 }
 
 .field select {
+  -webkit-appearance: none;
   appearance: none;
   padding-inline-end: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -5126,6 +5133,34 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   background-color: var(--bg);
   cursor: not-allowed;
   opacity: 1;
+}
+
+@supports (appearance: base-select) {
+  .select select,
+  .select select::picker(select),
+  .field select,
+  .field select::picker(select) {
+    appearance: base-select;
+  }
+
+  .select select,
+  .field select {
+    align-items: center;
+  }
+
+  .select select::picker-icon,
+  .field select::picker-icon {
+    display: none;
+  }
+
+  .select select::picker(select),
+  .field select::picker(select) {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: var(--shadow-card);
+  }
 }
 
 .field input:focus,
