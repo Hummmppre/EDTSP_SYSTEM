@@ -7,6 +7,7 @@ let authSettings = {
   googleAuthEnabled: false,
   recaptchaEnabled: false,
   recaptchaSiteKey: "",
+  googleClientId: "",
 };
 
 function showToast(message, type = "info") {
@@ -155,7 +156,7 @@ function renderGoogleButton(container) {
 
   google.accounts.id.initialize({
     client_id:
-      "538122561006-f4vv20r15l70c7bieermrp76g7dq7qti.apps.googleusercontent.com",
+      (authSettings.googleClientId || "").trim() || GOOGLE_CLIENT_ID,
     callback: window.handleGoogleSignIn,
     ux_mode: "popup",
   });

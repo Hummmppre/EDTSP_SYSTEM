@@ -3,7 +3,10 @@ const SystemSettings = require("../models/SystemSettings");
 const {
     buildIntegrationMetadata
 } = require("./integrationCredentialController");
-const { encryptionConfigured } = require("../lib/integrationCredentials");
+const {
+    encryptionConfigured,
+    resolveField
+} = require("../lib/integrationCredentials");
 
 // Get current system settings
 const getSystemSettings = async (req, res) => {
@@ -42,14 +45,18 @@ const getPublicSystemSettings = async (req, res) => {
             settings = await SystemSettings.create({});
         }
 
+        const [siteKeyField, googleClientIdField] = await Promise.all([
+            resolveField("recaptcha", "siteKey"),
+            resolveField("google-auth", "clientId")
+        ]);
+
         res.status(200).json({
             success: true,
             settings: {
                 googleAuthEnabled: settings.googleAuthEnabled,
                 recaptchaEnabled: settings.recaptchaEnabled,
-                recaptchaSiteKey:
-                    (settings.recaptchaSiteKey || "").trim() ||
-                    (process.env.RECAPTCHA_SITE_KEY || "")
+                recaptchaSiteKey: siteKeyField.value || "",
+                googleClientId: googleClientIdField.value || ""
             }
         });
     } catch (error) {

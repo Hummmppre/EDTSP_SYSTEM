@@ -1,7 +1,7 @@
 const { validResult, invalidResult } = require("../result");
 const { verifyClientPair } = require("../googleToken");
 
-const CLIENT_ID_PATTERN = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/i;
+const CLIENT_ID_PATTERN = /^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/i;
 
 async function validate({ values, context = {} }) {
   const now = context.now ? context.now() : new Date();

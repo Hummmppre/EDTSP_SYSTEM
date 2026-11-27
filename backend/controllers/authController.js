@@ -9,6 +9,7 @@ const jwt = require("jsonwebtoken");
 const { sendWelcomeEmail, sendPasswordResetEmail } = require("../lib/mailer");
 const { assignTraineeId } = require("../lib/traineeId");
 const { recordAdminLogin } = require("../lib/auditLog");
+const { resolveField } = require("../lib/integrationCredentials");
 const {
     clearLoginFailures,
     consumePasswordResetAttempt,
@@ -16,6 +17,35 @@ const {
     recordLoginFailure,
     sendRateLimitResponse
 } = require("../middleware/rateLimiters");
+
+async function checkRecaptchaIfEnabled(recaptchaToken, res) {
+    const settings = await SystemSettings.findOne();
+    const recaptchaEnabled = settings ? settings.recaptchaEnabled : false;
+
+    if (!recaptchaEnabled) return true;
+
+    const secret = await resolveField("recaptcha", "secretKey");
+
+    if (!secret.value) {
+        res.status(503).json({
+            success: false,
+            message: "reCAPTCHA verification is not configured. Please contact the administrator."
+        });
+        return false;
+    }
+
+    const captchaValid = await verifyRecaptcha(recaptchaToken);
+
+    if (!captchaValid) {
+        res.status(400).json({
+            success: false,
+            message: "Please complete the reCAPTCHA verification."
+        });
+        return false;
+    }
+
+    return true;
+}
 
 // "Remember me" keeps the session for a month, otherwise it lasts a day.
 const SESSION_LIFETIME = { remembered: "30d", standard: "1d" };
@@ -51,27 +81,8 @@ const signup = async (req, res) => {
         const { firstName, lastName, email, password, recaptchaToken } = req.body || {};
 
         // Verify reCAPTCHA only when the administrator has enabled it.
-        const settings = await SystemSettings.findOne();
-        const recaptchaEnabled = settings
-            ? settings.recaptchaEnabled
-            : false;
-
-        if (recaptchaEnabled) {
-            if (!process.env.RECAPTCHA_SECRET_KEY) {
-                return res.status(503).json({
-                    success: false,
-                    message: "reCAPTCHA verification is not configured. Please contact the administrator."
-                });
-            }
-
-            const captchaValid = await verifyRecaptcha(recaptchaToken);
-
-            if (!captchaValid) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Please complete the reCAPTCHA verification."
-                });
-            }
+        if (!(await checkRecaptchaIfEnabled(recaptchaToken, res))) {
+            return;
         }
 
         if (!firstName || !lastName || !email || !password) {
@@ -170,27 +181,8 @@ const login = async (req, res) => {
         const { email, password, recaptchaToken, remember } = req.body || {};
 
         // Verify reCAPTCHA only when the administrator has enabled it.
-        const settings = await SystemSettings.findOne();
-        const recaptchaEnabled = settings
-            ? settings.recaptchaEnabled
-            : false;
-
-        if (recaptchaEnabled) {
-            if (!process.env.RECAPTCHA_SECRET_KEY) {
-                return res.status(503).json({
-                    success: false,
-                    message: "reCAPTCHA verification is not configured. Please contact the administrator."
-                });
-            }
-
-            const captchaValid = await verifyRecaptcha(recaptchaToken);
-
-            if (!captchaValid) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Please complete the reCAPTCHA verification."
-                });
-            }
+        if (!(await checkRecaptchaIfEnabled(recaptchaToken, res))) {
+            return;
         }
 
         if (!email || !password) {

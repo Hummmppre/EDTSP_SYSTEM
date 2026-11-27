@@ -893,6 +893,23 @@ document.addEventListener("DOMContentLoaded", () => {
     showCardError(card, error);
   }
 
+  async function refreshIntegrationMetadata() {
+    try {
+      const result = await integrationFetch("");
+
+      if (!result.ok || !result.data) return;
+
+      encryptionConfigured = result.data.encryptionConfigured !== false;
+      renderEncryptionNotice();
+
+      if (result.data.integrations) {
+        applyIntegrationMetadata(result.data.integrations);
+      }
+    } catch (error) {
+      console.error("Integration metadata refresh error:", error);
+    }
+  }
+
   async function testCard(card) {
     const state = getState(card);
 
@@ -925,6 +942,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     } finally {
       setCardBusy(card, null);
+      refreshAuditIfOpen();
     }
   }
 
@@ -957,6 +975,10 @@ document.addEventListener("DOMContentLoaded", () => {
       clearFields(card);
       applyMetadata(card, result.data.integration);
       state.dirty = false;
+      await Promise.allSettled([
+        refreshIntegrationMetadata(),
+        loadGoogleStatus(),
+      ]);
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
@@ -965,6 +987,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     } finally {
       setCardBusy(card, null);
+      refreshAuditIfOpen();
     }
   }
 
@@ -1033,6 +1056,11 @@ document.addEventListener("DOMContentLoaded", () => {
           if (target) target.dirty = false;
         },
       );
+
+      await Promise.allSettled([
+        refreshIntegrationMetadata(),
+        loadGoogleStatus(),
+      ]);
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
@@ -1042,6 +1070,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       setCardBusy(card, null);
       closeClearModal();
+      refreshAuditIfOpen();
     }
   }
 
@@ -1130,8 +1159,150 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  /* ---------- Integration activity audit ---------- */
+
+  const auditPanel = document.getElementById("integrationAuditPanel");
+  const auditLoading = document.getElementById("integrationAuditLoading");
+  const auditEmpty = document.getElementById("integrationAuditEmpty");
+  const auditError = document.getElementById("integrationAuditError");
+  const auditTableWrap = document.getElementById("integrationAuditTableWrap");
+  const auditRows = document.getElementById("integrationAuditRows");
+  const auditActions = document.getElementById("integrationAuditActions");
+  const auditMore = document.getElementById("integrationAuditMore");
+
+  const auditState = {
+    loaded: false,
+    loading: false,
+    entries: [],
+    nextBefore: null,
+    error: "",
+  };
+
+  function renderAuditPanel() {
+    if (!auditPanel) return;
+
+    const hasRows = auditState.entries.length > 0;
+    const firstLoad = auditState.loading && !auditState.loaded;
+    const showError = Boolean(auditState.error);
+    const showMore = Boolean(auditState.nextBefore) && !showError;
+
+    if (auditLoading) auditLoading.hidden = !firstLoad;
+    if (auditTableWrap) auditTableWrap.hidden = !hasRows;
+
+    if (auditRows) {
+      auditRows.textContent = "";
+      auditState.entries.forEach((entry) => {
+        const row = document.createElement("tr");
+        const outcomeLabel =
+          entry.outcome === "success" ? "Success" : "Failed";
+        const cells = [
+          entry.createdAt ? new Date(entry.createdAt).toLocaleString() : "—",
+          INTEGRATION_LABELS[entry.integration] || entry.integration || "—",
+          entry.action || "—",
+          entry.code ? `${outcomeLabel} · ${entry.code}` : outcomeLabel,
+          entry.adminEmail || "unknown",
+          entry.ip || "—",
+        ];
+
+        cells.forEach((value) => {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.appendChild(cell);
+        });
+
+        auditRows.appendChild(row);
+      });
+    }
+
+    if (auditEmpty) {
+      auditEmpty.hidden = !(
+        auditState.loaded &&
+        !hasRows &&
+        !auditState.loading &&
+        !showError
+      );
+    }
+
+    if (auditError) {
+      auditError.textContent = auditState.error;
+      auditError.hidden = !showError;
+    }
+
+    if (auditMore) {
+      auditMore.hidden = !showMore;
+      auditMore.disabled = auditState.loading;
+      auditMore.textContent = auditState.loading ? "Loading…" : "Load more";
+    }
+
+    if (auditActions) {
+      auditActions.hidden = !showMore;
+    }
+  }
+
+  async function loadIntegrationAudit({ reset = false } = {}) {
+    if (!auditPanel || auditState.loading) return;
+
+    auditState.loading = true;
+    auditState.error = "";
+    renderAuditPanel();
+
+    try {
+      const before =
+        !reset && auditState.nextBefore
+          ? `&before=${encodeURIComponent(auditState.nextBefore)}`
+          : "";
+      const result = await integrationFetch(
+        `/integrations/audit?limit=20${before}`,
+      );
+
+      if (result.status === 401) {
+        handleAuthExpired();
+        return;
+      }
+
+      if (!result.ok) {
+        throw new Error(
+          (result.data && result.data.message) ||
+            "Integration activity could not be loaded.",
+        );
+      }
+
+      const entries = Array.isArray(result.data.entries)
+        ? result.data.entries
+        : [];
+
+      auditState.entries = reset
+        ? entries
+        : auditState.entries.concat(entries);
+      auditState.nextBefore = result.data.nextBefore || null;
+      auditState.loaded = true;
+    } catch (error) {
+      console.error("Integration audit load error:", error);
+      auditState.error =
+        error.message || "Integration activity could not be loaded.";
+    } finally {
+      auditState.loading = false;
+      renderAuditPanel();
+    }
+  }
+
+  function refreshAuditIfOpen() {
+    if (auditPanel && !auditPanel.classList.contains("is-collapsed")) {
+      loadIntegrationAudit({ reset: true });
+    } else if (auditState.loaded) {
+      // Reload next time the admin expands the panel.
+      auditState.loaded = false;
+    }
+  }
+
+  if (auditMore) {
+    auditMore.addEventListener("click", () => loadIntegrationAudit());
+  }
+
   function setupCollapsibleCards() {
-    const cards = Array.from(document.querySelectorAll("[data-integration]"));
+    const cards = Array.from(
+      document.querySelectorAll("[data-integration], #integrationAuditPanel"),
+    );
     let scrollRequest = 0;
 
     function prefersReducedMotion() {
@@ -1220,6 +1391,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         setExpanded(card, !isOpen);
+
+        if (!isOpen && card === auditPanel && !auditState.loaded) {
+          loadIntegrationAudit({ reset: true });
+        }
 
         if (isOpen) {
           // Closed on request: drop any scroll still waiting on a collapse.
