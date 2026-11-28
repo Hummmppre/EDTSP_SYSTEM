@@ -7,6 +7,41 @@
 // monthly volume; the smooth line and area show the monthly average score.
 window.EDTSP = window.EDTSP || {};
 
+window.EDTSP.confirmDestructive = function ({ title, message, action = "Delete" }) {
+    if (document.querySelector(".destructive-confirm[open]")) return Promise.resolve(false);
+    const dialog = document.createElement("dialog");
+    dialog.className = "destructive-confirm";
+    dialog.setAttribute("aria-labelledby", "destructive-confirm-title");
+    dialog.setAttribute("aria-describedby", "destructive-confirm-message");
+    dialog.innerHTML = `
+        <h2 id="destructive-confirm-title"></h2>
+        <p id="destructive-confirm-message"></p>
+        <form method="dialog" class="modal-actions">
+            <button class="btn btn--ghost" value="cancel" autofocus>Cancel</button>
+            <button class="btn btn--danger" value="confirm"></button>
+        </form>`;
+    dialog.querySelector("h2").textContent = title;
+    dialog.querySelector("p").textContent = message;
+    dialog.querySelector('[value="confirm"]').textContent = action;
+    const trigger = document.activeElement;
+    dialog.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            event.stopPropagation();
+            event.preventDefault();
+            dialog.close("cancel");
+        }
+    });
+    return new Promise(resolve => {
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (trigger?.isConnected) trigger.focus();
+            resolve(dialog.returnValue === "confirm");
+        }, { once: true });
+        document.body.append(dialog);
+        dialog.showModal();
+    });
+};
+
 window.EDTSP.renderActivityChart = function (container, options = {}) {
     if (!container) return false;
 
@@ -223,6 +258,7 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
         error.hidden = !message;
 
         if (target.matches("input, select, textarea")) {
+            if (!message && target.dataset.dateField === "ready") target.setCustomValidity("");
             if (message) {
                 target.setAttribute("aria-invalid", "true");
             } else {
@@ -237,6 +273,10 @@ window.EDTSP.renderActivityChart = function (container, options = {}) {
         root.querySelectorAll(".field__error--inline").forEach(error => {
             error.textContent = "";
             error.hidden = true;
+        });
+
+        root.querySelectorAll('[data-date-field="ready"]').forEach(control => {
+            control.setCustomValidity("");
         });
 
         root.querySelectorAll('[aria-invalid="true"]').forEach(control => {

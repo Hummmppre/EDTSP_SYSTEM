@@ -13,6 +13,7 @@
     <script src="../js/admin-payments.js" defer></script>
     <script src="../js/google-sheets-export.js" defer></script>
     <script src="../js/portal.js" defer></script>
+    <script src="../js/date-input.js" defer></script>
   </head>
   <body>
     <div class="shell" id="shell">
@@ -533,7 +534,7 @@
 
             <div class="field">
               <label for="paymentDate">Payment date</label>
-              <input type="date" id="paymentDate" required />
+              <input type="date" id="paymentDate" data-no-future required />
             </div>
 
             <div class="field">
@@ -631,7 +632,7 @@
 
             <div class="field">
               <label for="editPaymentDate">Payment date</label>
-              <input type="date" id="editPaymentDate" required />
+              <input type="date" id="editPaymentDate" data-no-future required />
             </div>
 
             <div class="field">

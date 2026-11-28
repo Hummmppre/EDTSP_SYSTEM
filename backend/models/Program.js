@@ -31,6 +31,12 @@ const programSchema = new mongoose.Schema(
             maxlength: 2000
         },
 
+        // The date the training is scheduled to begin.
+        startDate: {
+            type: Date,
+            default: null
+        },
+
         fee: {
             type: Number,
             required: true,

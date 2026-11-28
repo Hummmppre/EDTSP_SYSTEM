@@ -877,7 +877,8 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        if (!dateInput.value) {
+        const activityDate = window.EdtspDateField.getValue(dateInput);
+        if (!activityDate) {
             setFieldError(dateInput, "Choose a schedule date.");
             dateInput.focus();
             return;
@@ -889,7 +890,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        const scheduledFor = new Date(`${dateInput.value}T${timeInput.value}`);
+        const scheduledFor = new Date(`${activityDate}T${timeInput.value}`);
 
         if (Number.isNaN(scheduledFor.getTime())) {
             setFieldError(dateInput, "Enter a valid schedule date and time.");
@@ -953,6 +954,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             activityForm.reset();
+            window.EdtspDateField.setValue(dateInput, "");
             closeModal(activityModal);
             await loadActivities();
 

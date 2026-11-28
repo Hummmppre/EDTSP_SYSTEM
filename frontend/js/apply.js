@@ -238,7 +238,7 @@
     statusDocumentError: document.getElementById("statusDocumentError"),
   };
 
-  setDateOfBirthMax();
+
 
   function formatDate(value) {
     if (!value) return "—";
@@ -261,12 +261,7 @@
     return `${year}-${month}-${day}`;
   }
 
-  function setDateOfBirthMax() {
-    if (!elements.dateOfBirth) return;
 
-    // Use the local calendar date so the picker cannot offer tomorrow.
-    elements.dateOfBirth.max = localDateValue();
-  }
 
   function normalizePhoneNumber(value) {
     return String(value)
@@ -983,6 +978,7 @@
   }
 
   async function replaceDocument(applicationId, type, oldFileId, button) {
+
     const picker = document.createElement("input");
 
     picker.type = "file";
@@ -1016,6 +1012,15 @@
       const label = button.textContent;
 
       button.disabled = true;
+      if (!(await window.EDTSP.confirmDestructive({
+        title: "Replace document?",
+        message: "The current document will be removed after the replacement uploads successfully.",
+        action: "Replace document",
+      }))) {
+        button.disabled = false;
+        button.focus();
+        return;
+      }
       button.textContent = "Uploading…";
       setStatusDocumentError("");
 
@@ -1987,9 +1992,7 @@
   // ---------- Wizard ----------
 
   function listedPrograms() {
-    return state.programs.filter(
-      (program) => program.batches && program.batches.length,
-    );
+    return state.programs;
   }
 
   function renderProgramCards() {
@@ -2032,6 +2035,10 @@
       [
         ["Duration", program.duration || "To be announced"],
         [
+          "Scheduled start",
+          program.startDate ? formatDate(program.startDate) : "To be announced"
+        ],
+        [
           "Eligibility",
           program.eligibility ||
             "No specific requirements listed. Contact the training office for details."
@@ -2061,7 +2068,7 @@
       apply.className = "btn btn--primary program-card__apply";
       apply.textContent = availableBatches.length
         ? "Apply for Program"
-        : "All batches are full";
+        : batchUnavailableReason(program);
       apply.disabled = !availableBatches.length;
       apply.addEventListener("click", () => startApplication(program._id));
 
@@ -2096,6 +2103,10 @@
     return elements.program.value;
   }
 
+  function batchUnavailableReason(program) {
+    return program.batches.length ? "All batches are full" : "No open batches yet";
+  }
+
   function fillBatchOptions(programId, preferredBatchId = "") {
     elements.batch.innerHTML = "";
 
@@ -2119,7 +2130,7 @@
     placeholder.value = "";
     placeholder.textContent = hasAvailable
       ? "Select a batch"
-      : "All batches are full";
+      : batchUnavailableReason(program);
     elements.batch.append(placeholder);
 
     program.batches.forEach((batch) => {
@@ -2136,13 +2147,13 @@
       elements.batch.append(option);
     });
 
-    elements.batch.disabled = false;
+    elements.batch.disabled = !program.batches.length;
 
     const fee = Number(program.fee || 0).toLocaleString("en-PH");
 
     elements.programHint.textContent = hasAvailable
       ? `Training fee: ₱${fee}.`
-      : `Training fee: ₱${fee}. All batches are full.`;
+      : `Training fee: ₱${fee}. ${batchUnavailableReason(program)}.`;
 
     if (preferredBatchId) {
       const preferred = Array.from(elements.batch.options).find(
@@ -2285,11 +2296,11 @@
     saveDraft();
   }
 
-  async function refreshAvailability() {
+  async function refreshAvailability({ background = false } = {}) {
     const requestId = state.availabilityRequestId + 1;
     state.availabilityRequestId = requestId;
 
-    elements.programHint.textContent = "Checking availability…";
+    if (!background) elements.programHint.textContent = "Checking availability…";
 
     try {
       const data = await api("/applications/open-batches");
@@ -2301,17 +2312,22 @@
       const previousProgram = elements.program.value;
       const previousBatch = elements.batch.value;
 
-      if (!listedPrograms().length) {
-        showNotice(
-          "Applications are closed right now.",
-          "There are no open batches accepting applications. Check back with the training office.",
-        );
+      if (!state.formOpen) {
+        if (!elements.start.hidden && elements.startApplyBtn.textContent !== "Checking…") {
+          showStart();
+        }
         return;
       }
 
       const programId = renderProgramOptions();
 
       fillBatchOptions(programId, previousBatch);
+      if (state.step === 6) buildReview();
+
+      if (!listedPrograms().length) {
+        elements.programHint.textContent = "No programs are open for application right now.";
+        return;
+      }
 
       if (previousProgram && programId !== previousProgram) {
         elements.programHint.textContent =
@@ -2332,8 +2348,10 @@
       }
     } catch (error) {
       console.error("[apply] availability refresh failed", error);
-      elements.programHint.textContent =
-        "Could not check availability. Showing the last known list.";
+      if (requestId === state.availabilityRequestId && state.formOpen) {
+        elements.programHint.textContent =
+          "Could not check availability. Showing the last known list.";
+      }
     }
   }
 
@@ -2375,6 +2393,7 @@
   }
 
   function clearFieldError(input) {
+    if (input === elements.dateOfBirth) input.setCustomValidity("");
     input.removeAttribute("aria-invalid");
 
     const wrap = fieldWrap(input);
@@ -2415,6 +2434,7 @@
   }
 
   function clearFieldErrors() {
+    elements.dateOfBirth.setCustomValidity("");
     const errors = Array.from(
       document.querySelectorAll(".wizard__step .field__error"),
     );
@@ -2561,16 +2581,17 @@
 
     if (step === 2) {
       const dateOfBirth = document.getElementById("dateOfBirth");
-      const value = dateOfBirth.value;
+      const validDate = window.EdtspDateField.validate(dateOfBirth);
+      const value = window.EdtspDateField.getValue(dateOfBirth);
       const [year, month, day] = value.split("-").map(Number);
       const parsed = new Date(year, month - 1, day);
 
       if (
-        !value ||
+        !validDate || !value ||
         Number.isNaN(parsed.getTime()) ||
         value > localDateValue()
       ) {
-        setFieldError(dateOfBirth, "Enter a valid date of birth.");
+        if (validDate) setFieldError(dateOfBirth, "Enter a valid date of birth.");
         valid = false;
       } else {
         const now = new Date();
@@ -2623,7 +2644,7 @@
       if (!elements.program.value) {
         setFieldError(elements.program, "Choose a program.");
         valid = false;
-      } else if (!program || !program.batches.length) {
+      } else if (!program) {
         setFieldError(elements.program, "That program is no longer available.");
         valid = false;
       } else if (!elements.batch.value) {
@@ -2633,7 +2654,7 @@
 
         setFieldError(
           elements.batch,
-          hasAvailable ? "Choose a batch." : "Choose an available batch.",
+          hasAvailable ? "Choose a batch." : `${batchUnavailableReason(program)}.`,
         );
         valid = false;
       } else {
@@ -2719,6 +2740,7 @@
 
   function valueOf(id) {
     const field = document.getElementById(id);
+    if (field === elements.dateOfBirth) return window.EdtspDateField.getValue(field);
     return field ? field.value.trim() : "";
   }
 
@@ -2914,7 +2936,7 @@
     }
 
     if (!listedPrograms().length) {
-      return "No open batches are accepting applications right now.";
+      return "No programs are open for application right now.";
     }
 
     return "";
@@ -2953,7 +2975,7 @@
   function showStart() {
     const draft = state.draft;
     const reason = startBlockReason();
-    const noBatches = state.canApply && !listedPrograms().length;
+    const noPrograms = state.canApply && !listedPrograms().length;
 
     renderProgramCards();
     renderStartOutcome();
@@ -2963,7 +2985,7 @@
       : "Start application";
     elements.startApplyBtn.disabled = Boolean(reason);
     elements.startOverBtn.hidden = !draft;
-    elements.startCheckBtn.hidden = !noBatches;
+    elements.startCheckBtn.hidden = !noPrograms;
     elements.startReason.textContent = reason;
     elements.startReason.hidden = !reason;
     elements.startDraftHint.hidden = !draft;
@@ -3035,7 +3057,11 @@
 
       // Empty saved answers fall back to the profile prefill.
       if (typeof values[id] === "string" && values[id]) {
-        field.value = values[id];
+        if (field === elements.dateOfBirth) {
+          window.EdtspDateField.setValue(field, values[id]);
+        } else {
+          field.value = values[id];
+        }
       }
     });
 
@@ -3045,7 +3071,7 @@
   }
 
   function openForm({ draft = null, programId = "" } = {}) {
-    setDateOfBirthMax();
+
     resetApplicationForm();
     renderProgramOptions();
     void ensureProvinces();
@@ -3222,7 +3248,7 @@
 
   // ---------- Events ----------
 
-  elements.dateOfBirth.addEventListener("focus", setDateOfBirthMax);
+
 
   elements.addressProvince.addEventListener("change", () => {
     handleProvinceChange({ focus: true });
@@ -3510,6 +3536,13 @@
   // updates the application status without a reload.
   document.addEventListener("edtsp:enrollment", () => {
     if (state.loaded) void refresh();
+  });
+
+  window.EDTSPRealtime?.onProgramOptionsInvalidated(() => {
+    if (state.loaded && state.canApply && !state.submitting &&
+        (state.formOpen || !elements.start.hidden)) {
+      void refreshAvailability({ background: true });
+    }
   });
 
   window.addEventListener("pagehide", saveDraft);

@@ -117,7 +117,20 @@ function notifyRecordUpdated({ resource, id, version, actorId } = {}) {
   }
 }
 
+// No program data is broadcast. Each authenticated client refetches its
+// own role- and eligibility-filtered options through REST.
+function notifyProgramCreated() {
+  if (io) io.emit("program:created");
+}
+
+function notifyProgramDeleted() {
+  if (io) io.emit("program:deleted");
+}
+
 module.exports = {
   initRealtime,
-  notifyRecordUpdated
+  notifyRecordUpdated,
+  notifyProgramCreated,
+  notifyProgramDeleted,
+  notifyBatchDeleted: () => { if (io) io.emit("batch:deleted"); }
 };

@@ -409,7 +409,11 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   async function disconnectGoogleAccount(button, service) {
-    if (!window.confirm(DISCONNECT_MESSAGES[service])) return;
+    if (!(await window.EDTSP.confirmDestructive({
+      title: "Disconnect Google account?",
+      message: DISCONNECT_MESSAGES[service],
+      action: "Disconnect",
+    }))) return;
 
     const originalLabel = button.textContent;
 

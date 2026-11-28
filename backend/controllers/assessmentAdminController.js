@@ -26,6 +26,38 @@ const {
 const NOT_ENROLLED_MESSAGE =
     "Assessments can only be assigned to trainees currently enrolled in an active training program.";
 
+function parseDueDate(value) {
+    if (value == null || (typeof value === "string" && !value.trim())) {
+        return null;
+    }
+
+    if (typeof value !== "string" && typeof value !== "number" && !(value instanceof Date)) {
+        throw new TypeError("Invalid due date type.");
+    }
+
+    if (typeof value === "string") {
+        const raw = value.trim();
+        const yearFirst = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?=$|[Tt\s])/.exec(raw);
+        const monthFirst = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?=$|\s)/.exec(raw);
+        const parts = yearFirst || monthFirst;
+
+        // The built-in date parser can silently roll dates such as February 30 into March.
+        if (parts) {
+            const [, year, month, day] = yearFirst
+                ? parts.map(Number)
+                : [0, Number(parts[3]), Number(parts[1]), Number(parts[2])];
+            const check = new Date(0);
+            check.setUTCFullYear(year, month - 1, day);
+            if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+                throw new RangeError("Invalid due date calendar day.");
+            }
+        }
+    }
+
+    // Use the same cast as persistence so valid legacy input formats keep their meaning.
+    return Assessment.schema.path("dueDate").cast(value);
+}
+
 // ADMIN: Create and assign an assessment
 const createAssessment = async (req, res) => {
     let storedFileId = null;
@@ -81,6 +113,16 @@ const createAssessment = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Total score must be at least 1."
+            });
+        }
+
+        let parsedDueDate;
+        try {
+            parsedDueDate = parseDueDate(dueDate);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid due date."
             });
         }
 
@@ -193,7 +235,7 @@ const createAssessment = async (req, res) => {
                     totalScore: Number(totalScore),
                     // The assessment is dated when the admin creates it.
                     assessmentDate: new Date(),
-                    dueDate: dueDate || null,
+                    dueDate: parsedDueDate,
                     remarks: remarks || "",
                     status: "Pending",
                     ...(attachment ? { attachment } : {})

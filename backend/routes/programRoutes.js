@@ -4,6 +4,8 @@ const {
     getPrograms,
     createProgram,
     updateProgram,
+    deleteProgram,
+    deleteBatch,
     createBatch,
     updateBatch
 } = require("../controllers/programController");
@@ -16,6 +18,7 @@ const programRoutes = express.Router();
 
 programRoutes.get("/", protect, adminOnly, getPrograms);
 programRoutes.post("/", apiWriteLimiter, protect, adminOnly, createProgram);
+programRoutes.delete("/:id", apiWriteLimiter, protect, adminOnly, deleteProgram);
 programRoutes.patch(
   "/:id",
   apiWriteLimiter,
@@ -35,5 +38,6 @@ programRoutes.post(
 const batchRoutes = express.Router();
 
 batchRoutes.patch("/:id", apiWriteLimiter, protect, adminOnly, updateBatch);
+batchRoutes.delete("/:id", apiWriteLimiter, protect, adminOnly, deleteBatch);
 
 module.exports = { programRoutes, batchRoutes };

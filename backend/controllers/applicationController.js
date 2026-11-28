@@ -193,7 +193,7 @@ const getOpenBatches = async (req, res) => {
 
         // Full batches are returned too: the form lists a full program as
         // "Full" instead of making it disappear. Programs with no open batch
-        // come back with an empty batches array and are hidden by the form.
+        // remain visible with an empty batches array.
         const openPrograms = programs.map(program => {
             const programBatches = batches
                 .filter(batch => String(batch.program) === String(program._id))
@@ -204,6 +204,7 @@ const getOpenBatches = async (req, res) => {
                 name: program.name,
                 description: program.description,
                 duration: program.duration || "",
+                startDate: program.startDate || null,
                 eligibility: program.eligibility || "",
                 fee: program.fee,
                 batches: programBatches

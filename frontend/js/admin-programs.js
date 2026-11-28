@@ -14,6 +14,7 @@ document.addEventListener("DOMContentLoaded", () => {
         programs: [],
         editingProgramId: null,
         editingProgramVersion: null,
+        editingProgramStartDate: null,
         batchProgramId: null,
         editingBatchId: null,
         editingBatchVersion: null,
@@ -34,6 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
         programName: document.getElementById("programName"),
         programDescription: document.getElementById("programDescription"),
         programDuration: document.getElementById("programDuration"),
+        programStartDate: document.getElementById("programStartDate"),
         programEligibility: document.getElementById("programEligibility"),
         programFee: document.getElementById("programFee"),
         programStatusField: document.getElementById("programStatusField"),
@@ -59,6 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
         batchError: document.getElementById("batchError"),
         refreshBatch: document.getElementById("refreshBatchRecord"),
         saveBatch: document.getElementById("saveBatch"),
+        deleteBatch: document.getElementById("deleteBatch"),
         closeBatch: document.getElementById("closeBatchModal"),
         cancelBatch: document.getElementById("cancelBatch")
     };
@@ -81,12 +84,21 @@ document.addEventListener("DOMContentLoaded", () => {
         return `₱${Number(value || 0).toLocaleString("en-PH")}`;
     }
 
-    function todayKey() {
-        const now = new Date();
-        const month = String(now.getMonth() + 1).padStart(2, "0");
-        const day = String(now.getDate()).padStart(2, "0");
+    function localDateKey(value) {
+        if (!value) return "";
 
-        return `${now.getFullYear()}-${month}-${day}`;
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "";
+
+        const year = String(date.getFullYear()).padStart(4, "0");
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+
+        return `${year}-${month}-${day}`;
+    }
+
+    function todayKey() {
+        return localDateKey(new Date());
     }
 
     function visibilityFor(program) {
@@ -258,8 +270,8 @@ document.addEventListener("DOMContentLoaded", () => {
         [
             ["Duration", program.duration || "To be announced"],
             [
-                "Eligibility",
-                program.eligibility || "No specific requirements listed"
+                "Scheduled start",
+                program.startDate ? formatDate(program.startDate) : "Not set"
             ],
             ["Training fee", formatMoney(program.fee)],
             ["Batches", String(program.batches.length)],
@@ -308,7 +320,29 @@ document.addEventListener("DOMContentLoaded", () => {
         addBatch.textContent = "Add batch";
         addBatch.addEventListener("click", () => openNewBatch(program));
 
-        actions.append(editProgram, addBatch);
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "btn btn--ghost";
+        deleteButton.textContent = "Delete program";
+        deleteButton.addEventListener("click", async () => {
+            if (!(await window.EDTSP.confirmDestructive({
+                title: "Delete program?",
+                message: `“${program.name}” and its empty batches will be permanently deleted. Programs with filled slots, applications, or payments cannot be deleted.`,
+                action: "Delete program"
+            }))) return;
+
+            deleteButton.disabled = true;
+            try {
+                await api(`/admin/programs/${program._id}`, { method: "DELETE" });
+                state.programs = state.programs.filter(item => item._id !== program._id);
+                render();
+            } catch (error) {
+                window.alert(error.message);
+                deleteButton.disabled = false;
+            }
+        });
+
+        actions.append(editProgram, addBatch, deleteButton);
 
         body.append(description);
 
@@ -368,19 +402,23 @@ document.addEventListener("DOMContentLoaded", () => {
         document.body.classList.remove("modal-open");
         state.editingProgramId = null;
         state.editingProgramVersion = null;
+        state.editingProgramStartDate = null;
     }
 
     function openNewProgram() {
         elements.programForm.reset();
+        window.EdtspDateField.setValue(elements.programStartDate, "");
         state.editingProgramId = null;
         state.editingProgramVersion = null;
+        state.editingProgramStartDate = null;
         elements.programModalTitle.textContent = "New program";
         elements.programStatusField.hidden = true;
         elements.firstBatchFields.hidden = false;
         elements.firstBatchLabel.value = "Batch 1";
         elements.firstBatchCapacity.value = "";
-        elements.firstBatchIntake.value = "";
+        window.EdtspDateField.setValue(elements.firstBatchIntake, "");
         elements.firstBatchIntake.min = todayKey();
+        elements.programStartDate.min = todayKey();
         elements.saveProgram.textContent = "Create program & batch";
         openProgramModal();
     }
@@ -388,11 +426,15 @@ document.addEventListener("DOMContentLoaded", () => {
     function openEditProgram(program) {
         state.editingProgramId = program._id;
         state.editingProgramVersion = program.version;
+        state.editingProgramStartDate = localDateKey(program.startDate);
 
         elements.programModalTitle.textContent = "Edit program";
         elements.programName.value = program.name;
         elements.programDescription.value = program.description;
         elements.programDuration.value = program.duration || "";
+
+        elements.programStartDate.removeAttribute("min");
+        window.EdtspDateField.setValue(elements.programStartDate, state.editingProgramStartDate);
         elements.programEligibility.value = program.eligibility || "";
         elements.programFee.value = program.fee;
         elements.programStatus.value = program.status;
@@ -409,11 +451,12 @@ document.addEventListener("DOMContentLoaded", () => {
         const name = elements.programName.value.trim();
         const description = elements.programDescription.value.trim();
         const duration = elements.programDuration.value.trim();
+        const startDate = window.EdtspDateField.getValue(elements.programStartDate);
         const eligibility = elements.programEligibility.value.trim();
         const fee = Number(elements.programFee.value);
         const firstLabel = elements.firstBatchLabel.value.trim();
         const firstCapacity = Number(elements.firstBatchCapacity.value);
-        const firstIntake = elements.firstBatchIntake.value;
+        const firstIntake = window.EdtspDateField.getValue(elements.firstBatchIntake);
 
         const showError = message => {
             elements.programError.textContent = message;
@@ -423,6 +466,7 @@ document.addEventListener("DOMContentLoaded", () => {
         [
             elements.programName,
             elements.programDescription,
+            elements.programStartDate,
             elements.programFee,
             elements.firstBatchLabel,
             elements.firstBatchCapacity,
@@ -441,6 +485,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 "Provide a program description."
             );
             elements.programDescription.focus();
+            return;
+        }
+
+        if (
+            startDate &&
+            startDate < todayKey() &&
+            startDate !== state.editingProgramStartDate
+        ) {
+            setFieldError(
+                elements.programStartDate,
+                "Scheduled start date cannot be in the past."
+            );
+            elements.programStartDate.focus();
             return;
         }
 
@@ -480,7 +537,17 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        const payload = { name, description, duration, eligibility, fee };
+        const payload = {
+            name,
+            description,
+            duration,
+            eligibility,
+            fee
+        };
+
+        if (isCreate || startDate !== state.editingProgramStartDate) {
+            payload.startDate = startDate || null;
+        }
 
         if (isCreate) {
             payload.firstBatch = {
@@ -558,11 +625,13 @@ document.addEventListener("DOMContentLoaded", () => {
         state.editingBatchIntake = null;
 
         elements.batchForm.reset();
+        window.EdtspDateField.setValue(elements.batchIntake, "");
         elements.batchModalTitle.textContent = "New batch";
         elements.batchModalSubtitle.textContent = program.name;
         elements.batchStatusField.hidden = true;
         elements.batchIntake.min = todayKey();
         elements.saveBatch.textContent = "Create batch";
+        elements.deleteBatch.hidden = true;
 
         openBatchModal();
     }
@@ -571,19 +640,19 @@ document.addEventListener("DOMContentLoaded", () => {
         state.batchProgramId = program._id;
         state.editingBatchId = batch._id;
         state.editingBatchVersion = batch.version;
-        state.editingBatchIntake = batch.intakeDate
-            ? new Date(batch.intakeDate).toISOString().slice(0, 10)
-            : null;
+        state.editingBatchIntake = localDateKey(batch.intakeDate);
 
         elements.batchModalTitle.textContent = "Edit batch";
         elements.batchModalSubtitle.textContent = program.name;
         elements.batchLabel.value = batch.label;
         elements.batchCapacity.value = batch.slotCapacity;
-        elements.batchIntake.value = state.editingBatchIntake || "";
+
         elements.batchIntake.removeAttribute("min");
+        window.EdtspDateField.setValue(elements.batchIntake, state.editingBatchIntake);
         elements.batchStatus.value = batch.status;
         elements.batchStatusField.hidden = false;
         elements.saveBatch.textContent = "Save batch";
+        elements.deleteBatch.hidden = false;
 
         openBatchModal();
     }
@@ -613,7 +682,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        const intake = elements.batchIntake.value;
+        const intake = window.EdtspDateField.getValue(elements.batchIntake);
 
         if (intake && intake < todayKey() && intake !== state.editingBatchIntake) {
             setFieldError(
@@ -626,9 +695,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const payload = {
             label,
-            slotCapacity: capacity,
-            intakeDate: intake || null
+            slotCapacity: capacity
         };
+
+        if (!state.editingBatchId || intake !== state.editingBatchIntake) {
+            payload.intakeDate = intake || null;
+        }
 
         if (state.editingBatchId) {
             payload.status = elements.batchStatus.value;
@@ -783,6 +855,33 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     elements.saveBatch.addEventListener("click", saveBatch);
+    elements.deleteBatch.addEventListener("click", async () => {
+        const id = state.editingBatchId;
+        if (!id || !(await window.EDTSP.confirmDestructive({
+            title: "Delete batch?",
+            message: `“${elements.batchLabel.value}” will be permanently deleted. Only unused batches can be deleted.`,
+            action: "Delete batch"
+        }))) return;
+        elements.batchError.hidden = true;
+        elements.deleteBatch.disabled = true;
+        elements.saveBatch.disabled = true;
+        try {
+            await api(`/admin/batches/${id}`, { method: "DELETE" });
+            if (state.editingBatchId === id) closeBatchModal();
+            state.programs.forEach(program => {
+                program.batches = program.batches.filter(batch => batch._id !== id);
+            });
+            render();
+        } catch (error) {
+            if (state.editingBatchId === id) {
+                elements.batchError.textContent = error.message;
+                elements.batchError.hidden = false;
+            }
+        } finally {
+            elements.deleteBatch.disabled = false;
+            elements.saveBatch.disabled = false;
+        }
+    });
     if (elements.refreshBatch) {
         elements.refreshBatch.addEventListener("click", refreshEditingBatch);
     }

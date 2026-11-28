@@ -239,6 +239,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Only trainees enrolled in an active program may be assigned an assessment.
   const assignableTrainees = [];
+  let openPrograms = [];
   let eligibleTraineeIds = new Set();
 
   function clearTraineeChoices() {
@@ -269,12 +270,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Trainees are listed only after a program and batch are chosen so one
   // assessment can never be assigned across two batches.
-  function renderTraineeChoices() {
+  function renderTraineeChoices(checkedIds = new Set()) {
     clearTraineeChoices();
     eligibleTraineeIds = new Set();
 
     if (!programSelect.value || !batchSelect.value) {
-      showTraineeMessage("Select a program and batch first.");
+      showTraineeMessage(programSelect.value && batchSelect.disabled
+        ? "Add a batch to this program before assigning assessments."
+        : "Select a program and batch first.");
       return;
     }
 
@@ -285,7 +288,7 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     if (matches.length === 0) {
-      showTraineeMessage("No assignable trainees in this batch.");
+      showTraineeMessage("No eligible trainees in this batch. Trainees need an approved application and ongoing enrollment.");
       return;
     }
 
@@ -300,6 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
       checkbox.type = "checkbox";
       checkbox.name = "trainees";
       checkbox.value = trainee._id;
+      checkbox.checked = checkedIds.has(trainee._id);
 
       label.appendChild(checkbox);
       label.appendChild(document.createTextNode(` ${trainee.fullName}`));
@@ -308,61 +312,49 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  function fillBatchOptions() {
+  function fillBatchOptions(preferredBatch = "", checkedIds) {
     const programId = programSelect.value;
-    const batches = new Map();
+    const batches = openPrograms.find(program => program._id === programId)?.batches || [];
 
-    batchSelect.innerHTML = '<option value="">Select batch</option>';
-    batchSelect.disabled = !programId;
+    batchSelect.innerHTML = '<option value=""></option>';
+    batchSelect.options[0].textContent = !programId ? "Select program first"
+      : batches.length ? "Select batch" : "No batches yet";
+    batchSelect.disabled = !batches.length;
 
-    if (programId) {
-      assignableTrainees
-        .filter(
-          (trainee) =>
-            trainee.programId === programId && trainee.batchId,
-        )
-        .forEach((trainee) => {
-          if (!batches.has(trainee.batchId)) {
-            batches.set(trainee.batchId, trainee.batchLabel || "Batch");
-          }
-        });
+    batches.forEach(({ _id: id, label }) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = label;
+      batchSelect.appendChild(option);
+    });
 
-      Array.from(batches.entries())
-        .sort((a, b) => a[1].localeCompare(b[1]))
-        .forEach(([id, label]) => {
-          const option = document.createElement("option");
-          option.value = id;
-          option.textContent = label;
-          batchSelect.appendChild(option);
-        });
+    restoreOption(batchSelect, preferredBatch);
+    renderTraineeChoices(checkedIds);
+  }
+
+  function restoreOption(select, value) {
+    if (value && Array.from(select.options).some(option => option.value === value)) {
+      select.value = value;
     }
-
-    renderTraineeChoices();
   }
 
   function fillProgramOptions() {
-    const programs = new Map();
+    programSelect.innerHTML = '<option value=""></option>';
+    programSelect.options[0].textContent = openPrograms.length ? "Select program" : "No open programs";
 
-    assignableTrainees.forEach((trainee) => {
-      if (trainee.programId && !programs.has(trainee.programId)) {
-        programs.set(trainee.programId, trainee.programName || "Program");
-      }
+    openPrograms.forEach(({ _id: id, name }) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      programSelect.appendChild(option);
     });
-
-    programSelect.innerHTML = '<option value="">Select program</option>';
-
-    Array.from(programs.entries())
-      .sort((a, b) => a[1].localeCompare(b[1]))
-      .forEach(([id, name]) => {
-        const option = document.createElement("option");
-        option.value = id;
-        option.textContent = name;
-        programSelect.appendChild(option);
-      });
   }
 
   // Load assignable trainee accounts from the backend
+  let traineeRequestId = 0;
+
   async function loadTrainees() {
+    const requestId = ++traineeRequestId;
     const traineeLoading = document.getElementById("traineeLoading");
 
     try {
@@ -370,39 +362,44 @@ document.addEventListener("DOMContentLoaded", () => {
         localStorage.getItem("edtspToken") ||
         sessionStorage.getItem("edtspToken");
 
-      const response = await fetch(
-        "http://localhost:5000/api/assessments/trainees",
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message || "Unable to load trainees.");
+      async function loadOptions(path) {
+        const response = await fetch(`http://localhost:5000/api${path}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Unable to load assessment options.");
+        return data;
       }
+      const [catalog, result] = await Promise.all([
+        loadOptions("/admin/programs"),
+        loadOptions("/assessments/trainees"),
+      ]);
 
+      if (requestId !== traineeRequestId) return;
+      const previousProgram = programSelect.value;
+      const previousBatch = batchSelect.value;
+      const checkedIds = new Set(Array.from(
+        modal.querySelectorAll('input[name="trainees"]:checked'),
+        checkbox => checkbox.value,
+      ));
       if (traineeLoading) traineeLoading.remove();
 
+      openPrograms = (catalog.programs || []).filter(program => program.status === "Open");
       assignableTrainees.length = 0;
       assignableTrainees.push(...(result.trainees || []));
 
       fillProgramOptions();
-      fillBatchOptions();
+      restoreOption(programSelect, previousProgram);
+      fillBatchOptions(previousBatch, checkedIds);
+      const choices = Array.from(modal.querySelectorAll('input[name="trainees"]'));
+      selectAll.checked = choices.length > 0 && choices.every(checkbox => checkbox.checked);
 
-      if (assignableTrainees.length === 0) {
-        showTraineeMessage(
-          "No trainees are currently enrolled in an active program.",
-        );
-      }
     } catch (error) {
       console.error("Trainee loading error:", error);
 
-      traineeLoading.textContent =
-        error.message || "Failed to load trainee accounts.";
+      if (traineeLoading && requestId === traineeRequestId) {
+        traineeLoading.textContent = error.message || "Failed to load trainee accounts.";
+      }
     }
   }
   // ========================================
@@ -792,8 +789,9 @@ document.addEventListener("DOMContentLoaded", () => {
   loadTrainees();
   loadAssessments();
 
-  programSelect.addEventListener("change", fillBatchOptions);
-  batchSelect.addEventListener("change", renderTraineeChoices);
+  realtime?.onProgramOptionsInvalidated(loadTrainees);
+  programSelect.addEventListener("change", () => fillBatchOptions());
+  batchSelect.addEventListener("change", () => renderTraineeChoices());
 
   const attachmentPicker = document.getElementById("assessmentAttachment");
   const attachmentSummary = document.getElementById(
@@ -964,6 +962,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    const dueDateInput = document.getElementById("assessmentDueDate");
     const formData = new FormData();
 
     Array.from(selectedTrainees).forEach((checkbox) =>
@@ -978,7 +977,7 @@ document.addEventListener("DOMContentLoaded", () => {
     formData.append("totalScore", String(totalScore));
     formData.append(
       "dueDate",
-      document.getElementById("assessmentDueDate").value || "",
+      window.EdtspDateField.getValue(dueDateInput),
     );
     formData.append(
       "remarks",
@@ -1011,6 +1010,7 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast("Assessment successfully assigned!", "success");
 
       form.reset();
+      window.EdtspDateField.setValue(dueDateInput, "");
       const attachmentSummary = document.getElementById(
         "assessmentAttachmentSummary",
       );

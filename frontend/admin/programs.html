@@ -10,6 +10,7 @@
     <script src="../js/admin.js" defer></script>
     <script src="../js/admin-programs.js" defer></script>
     <script src="../js/portal.js" defer></script>
+    <script src="../js/date-input.js" defer></script>
   </head>
   <body>
     <div class="shell" id="shell">
@@ -403,16 +404,18 @@
               />
             </div>
 
+            <div class="field">
+              <label for="programStartDate"
+                >Scheduled start date <span class="field__hint">(optional)</span></label
+              >
+              <input id="programStartDate" type="date" />
+            </div>
+
             <div class="field field--full">
               <label for="programEligibility"
-                >Eligibility requirements
-                <span class="field__hint">(optional)</span></label
+                >Eligibility requirements <span class="field__hint">(optional)</span></label
               >
-              <textarea
-                id="programEligibility"
-                maxlength="2000"
-                placeholder="Who can apply, requirements, and documents to prepare"
-              ></textarea>
+              <textarea id="programEligibility" maxlength="2000"></textarea>
             </div>
 
             <div class="field">
@@ -569,6 +572,9 @@
             hidden
           >
             Refresh record
+          </button>
+          <button class="btn btn--ghost" id="deleteBatch" type="button" hidden>
+            Delete batch
           </button>
           <button class="btn btn--primary" id="saveBatch" type="button">
             Create batch

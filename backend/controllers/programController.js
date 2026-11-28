@@ -2,6 +2,10 @@ const mongoose = require("mongoose");
 
 const Program = require("../models/Program");
 const Batch = require("../models/Batch");
+const Payment = require("../models/Payment");
+const TrainingApplication = require("../models/TrainingApplication");
+
+const realtime = require("../lib/realtime");
 const {
     currentVersionOf,
     readExpectedVersion,
@@ -67,6 +71,43 @@ function parseIntakeDate(value, existingIntakeDate = null) {
     return { date: parsed.date };
 }
 
+function parseStartDate(value, existingStartDate = null) {
+    const parsed = parseDateOnly(value);
+
+    if (parsed.error) {
+        return { error: "Enter a valid scheduled start date." };
+    }
+
+    if (!parsed.date) {
+        return { date: null };
+    }
+
+    const today = startOfDay(new Date());
+    const unchanged =
+        existingStartDate &&
+        startOfDay(new Date(existingStartDate)).getTime() === parsed.date.getTime();
+
+    if (parsed.date.getTime() < today.getTime() && !unchanged) {
+        return { error: "Scheduled start date cannot be in the past." };
+    }
+
+    return { date: parsed.date };
+}
+
+function duplicateKeyFields(error) {
+    if (!error || error.code !== 11000) return [];
+
+    if (error.keyPattern && typeof error.keyPattern === "object") {
+        return Object.keys(error.keyPattern);
+    }
+
+    if (error.keyValue && typeof error.keyValue === "object") {
+        return Object.keys(error.keyValue);
+    }
+
+    return [];
+}
+
 function batchView(batch) {
     return {
         _id: batch._id,
@@ -119,7 +160,7 @@ const getPrograms = async (req, res) => {
 // ADMIN: Create a program, optionally with its first batch
 const createProgram = async (req, res) => {
     try {
-        const { name, description, duration, eligibility, fee, firstBatch } =
+        const { name, description, duration, startDate, eligibility, fee, firstBatch } =
             req.body || {};
 
         if (!name || !String(name).trim() || !description || !String(description).trim()) {
@@ -152,6 +193,16 @@ const createProgram = async (req, res) => {
                 message: "Eligibility requirements must be 2000 characters or fewer."
             });
         }
+
+        const start = parseStartDate(startDate);
+
+        if (start.error) {
+            return res.status(400).json({
+                success: false,
+                message: start.error
+            });
+        }
+
 
         let batchInput = null;
 
@@ -196,10 +247,21 @@ const createProgram = async (req, res) => {
             };
         }
 
+        const programName = String(name).trim();
+        const existingProgram = await Program.exists({ name: programName });
+
+        if (existingProgram) {
+            return res.status(409).json({
+                success: false,
+                message: "A program with this name already exists."
+            });
+        }
+
         const program = await Program.create({
-            name: String(name).trim(),
+            name: programName,
             description: String(description).trim(),
             duration: duration === undefined ? "" : String(duration).trim(),
+            startDate: start.date,
             eligibility: eligibility === undefined ? "" : String(eligibility).trim(),
             fee: Number(fee),
             status: "Open",
@@ -207,6 +269,7 @@ const createProgram = async (req, res) => {
         });
 
         if (!batchInput) {
+            realtime.notifyProgramCreated();
             return res.status(201).json({
                 success: true,
                 message: "Program created.",
@@ -224,6 +287,7 @@ const createProgram = async (req, res) => {
                 status: "Open"
             });
 
+            realtime.notifyProgramCreated();
             return res.status(201).json({
                 success: true,
                 message: "Program and first batch created.",
@@ -266,10 +330,19 @@ const createProgram = async (req, res) => {
         }
 
     } catch (error) {
-        if (error && error.code === 11000) {
+        if (duplicateKeyFields(error).includes("name")) {
             return res.status(409).json({
                 success: false,
                 message: "A program with this name already exists."
+            });
+        }
+
+        if (error && error.code === 11000) {
+            console.error("Create program duplicate key error:", error);
+
+            return res.status(500).json({
+                success: false,
+                message: "Unable to create this program because of a database constraint. Please contact the administrator."
             });
         }
 
@@ -311,7 +384,7 @@ const updateProgram = async (req, res) => {
         }
 
         const previousStatus = program.status;
-        const { name, description, duration, eligibility, fee, status } =
+        const { name, description, duration, startDate, eligibility, fee, status } =
             req.body || {};
         const updates = {};
 
@@ -344,6 +417,19 @@ const updateProgram = async (req, res) => {
             }
 
             updates.duration = String(duration).trim();
+        }
+
+        if (startDate !== undefined) {
+            const start = parseStartDate(startDate, program.startDate);
+
+            if (start.error) {
+                return res.status(400).json({
+                    success: false,
+                    message: start.error
+                });
+            }
+
+            updates.startDate = start.date;
         }
 
         if (eligibility !== undefined) {
@@ -666,7 +752,74 @@ const updateBatch = async (req, res) => {
     }
 };
 
+async function deleteProgram(req, res) {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ success: false, message: "Invalid program ID." });
+    }
+
+    try {
+        const linked = await Promise.all(
+            [
+                Batch.exists({ program: id, filledCount: { $gt: 0 } }),
+                Payment.exists({ program: id }),
+                TrainingApplication.exists({ program: id })
+            ]
+        );
+        if (linked.some(Boolean)) {
+            return res.status(409).json({
+                success: false,
+                message: "This program has filled slots, applications, or payments and cannot be deleted. Close it instead to keep its history."
+            });
+        }
+
+        if (!await Program.exists({ _id: id })) {
+            return res.status(404).json({ success: false, message: "Program not found." });
+        }
+
+        await Batch.deleteMany({ program: id, filledCount: 0 });
+        if (await Batch.exists({ program: id })) {
+            return res.status(409).json({ success: false, message: "The program still has batches that could not be removed. Refresh and try again." });
+        }
+
+        const result = await Program.deleteOne({ _id: id });
+        if (!result.deletedCount) {
+            return res.status(404).json({ success: false, message: "Program not found." });
+        }
+        realtime.notifyProgramDeleted();
+        return res.json({ success: true, message: "Program deleted." });
+    } catch (error) {
+        console.error("Delete program error:", error);
+        return res.status(500).json({ success: false, message: "Unable to delete this program." });
+    }
+}
+
+async function deleteBatch(req, res) {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ success: false, message: "Invalid batch ID." });
+    }
+    const inUse = () => res.status(409).json({
+        success: false, message: "This batch is in use and cannot be deleted. Close it instead to keep its history."
+    });
+    try {
+        if (await TrainingApplication.exists({ batch: id })) return inUse();
+        const result = await Batch.deleteOne({ _id: id, filledCount: 0 });
+        if (!result.deletedCount) {
+            if (await Batch.exists({ _id: id })) return inUse();
+            return res.status(404).json({ success: false, message: "Batch not found." });
+        }
+        realtime.notifyBatchDeleted();
+        return res.json({ success: true, message: "Batch deleted." });
+    } catch (error) {
+        console.error("Delete batch error:", error);
+        return res.status(500).json({ success: false, message: "Unable to delete this batch." });
+    }
+}
+
 module.exports = {
+    deleteBatch,
+    deleteProgram,
     getPrograms,
     createProgram,
     updateProgram,

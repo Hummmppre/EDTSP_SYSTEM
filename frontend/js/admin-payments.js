@@ -465,8 +465,8 @@ document.addEventListener("DOMContentLoaded", () => {
             .slice(0, 10);
     }
 
-    // Trainees with an approved application, supplied by the server so the
-    // program and batch lists only ever contain chargeable trainees.
+    // Catalog visibility is separate from the server's chargeable accounts.
+    let openPrograms = [];
     let assignableTrainees = [];
 
     function option(value, label) {
@@ -509,30 +509,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (!select) return;
 
-        const programs = new Map();
-
-        assignableTrainees.forEach(trainee => {
-            if (trainee.programId && !programs.has(trainee.programId)) {
-                programs.set(
-                    trainee.programId,
-                    trainee.programName || "Program"
-                );
-            }
-        });
-
         select.innerHTML = "";
-        select.appendChild(
-            option(
-                "",
-                programs.size
-                    ? "Select program"
-                    : "No trainees with approved applications"
-            )
-        );
-
-        Array.from(programs.entries())
-            .sort((a, b) => a[1].localeCompare(b[1]))
-            .forEach(([id, name]) => select.appendChild(option(id, name)));
+        select.appendChild(option("", openPrograms.length ? "Select program" : "No open programs"));
+        openPrograms.forEach(({ _id, name }) => select.appendChild(option(_id, name)));
     }
 
     function fillBatchOptions() {
@@ -543,17 +522,19 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!programSelect || !batchSelect || !traineeSelect) return;
 
         const programId = programSelect.value;
-        const batches = new Map();
+        const batches = openPrograms.find(program => program._id === programId)?.batches || [];
 
         assignableAccountIds.clear();
         traineeBalanceById.clear();
 
         traineeSelect.innerHTML = "";
-        traineeSelect.appendChild(option("", "Select a batch first"));
+        traineeSelect.appendChild(option("", programId && !batches.length
+            ? "Add a batch before recording payments"
+            : "Select a program and batch first"));
         traineeSelect.disabled = true;
 
         batchSelect.innerHTML = "";
-        batchSelect.disabled = !programId;
+        batchSelect.disabled = !batches.length;
 
         if (!programId) {
             batchSelect.appendChild(option("", "Select program first"));
@@ -561,26 +542,8 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        assignableTrainees
-            .filter(
-                trainee => trainee.programId === programId && trainee.batchId
-            )
-            .forEach(trainee => {
-                if (!batches.has(trainee.batchId)) {
-                    batches.set(trainee.batchId, trainee.batchLabel || "Batch");
-                }
-            });
-
-        batchSelect.appendChild(
-            option(
-                "",
-                batches.size ? "Select batch" : "No batches with approved trainees"
-            )
-        );
-
-        Array.from(batches.entries())
-            .sort((a, b) => a[1].localeCompare(b[1]))
-            .forEach(([id, label]) => batchSelect.appendChild(option(id, label)));
+        batchSelect.appendChild(option("", batches.length ? "Select batch" : "No batches yet"));
+        batches.forEach(({ _id, label }) => batchSelect.appendChild(option(_id, label)));
 
         updateAmountLimit();
     }
@@ -615,7 +578,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 "",
                 matches.length
                     ? "Select a trainee"
-                    : "No trainees with an approved application in this batch"
+                    : "No eligible trainees: an approved application and ongoing enrollment are required"
             )
         );
         traineeSelect.disabled = matches.length === 0;
@@ -665,46 +628,76 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    async function loadAssignableTrainees() {
+    let traineeRequestId = 0;
+
+    async function loadAssignableTrainees({ background = false } = {}) {
+        const requestId = ++traineeRequestId;
         const programSelect = document.getElementById("paymentProgram");
+        const batchSelect = document.getElementById("paymentBatch");
+        const traineeSelect = document.getElementById("paymentTrainee");
 
-        resetTraineeSelection();
+        if (!background) resetTraineeSelection();
 
-        if (programSelect) {
+        if (!background && programSelect) {
             programSelect.innerHTML = "";
-            programSelect.appendChild(option("", "Loading trainees…"));
+            programSelect.appendChild(option("", "Loading programs…"));
             programSelect.disabled = true;
         }
 
         try {
-            const response = await fetch(PAYMENT_TRAINEES_API_URL, {
-                headers: authHeaders()
-            });
+            const [catalogResponse, response] = await Promise.all([
+                fetch("http://localhost:5000/api/admin/programs", { headers: authHeaders() }),
+                fetch(PAYMENT_TRAINEES_API_URL, { headers: authHeaders() })
+            ]);
 
-            if (response.status === 401) {
+            if (catalogResponse.status === 401 || response.status === 401) {
                 handleUnauthorized();
                 return;
             }
 
-            const data = await response.json();
-
+            const [catalog, data] = await Promise.all([catalogResponse.json(), response.json()]);
+            if (!catalogResponse.ok || !catalog.success) {
+                throw new Error(catalog.message || "Unable to load programs.");
+            }
             if (!response.ok || !data.success) {
                 throw new Error(data.message || "Unable to load trainees.");
             }
 
+            if (requestId !== traineeRequestId) return;
+            const previousProgram = programSelect?.value;
+            const previousBatch = batchSelect?.value;
+            const previousTrainee = traineeSelect?.value;
+            openPrograms = (catalog.programs || []).filter(program => program.status === "Open");
             assignableTrainees = data.trainees || [];
 
             if (programSelect) programSelect.disabled = false;
 
             fillProgramOptions();
+            restoreOption(programSelect, previousProgram);
+            fillBatchOptions();
+            restoreOption(batchSelect, previousBatch);
+            if (batchSelect?.value) populateTraineeOptions();
+            restoreOption(traineeSelect, previousTrainee);
+            updateAmountLimit();
 
         } catch (error) {
             console.error("Assignable trainee load error:", error);
-            setFormError(
-                error.message || "Unable to load trainees for this payment."
-            );
+            if (requestId === traineeRequestId && (!background || programSelect?.disabled)) {
+                setFormError(error.message || "Unable to load trainees for this payment.");
+            }
         }
     }
+
+    function restoreOption(select, value) {
+        if (value && select && Array.from(select.options).some(item => item.value === value)) {
+            select.value = value;
+        }
+    }
+
+    realtime?.onProgramOptionsInvalidated(() => {
+        // Opening a closed form always fetches fresh eligibility itself.
+        if (modal.classList.contains("show")) void loadAssignableTrainees({ background: true });
+    });
 
     async function openPaymentModal() {
         clearFieldErrors(form);
@@ -712,9 +705,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const dateInput = document.getElementById("paymentDate");
 
-        if (dateInput && !dateInput.value) {
-            dateInput.max = todayValue();
-            dateInput.value = todayValue();
+        if (dateInput && !window.EdtspDateField.getValue(dateInput)) {
+
+            window.EdtspDateField.setValue(dateInput, todayValue());
         }
 
         modal.classList.add("show");
@@ -824,13 +817,14 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        if (!dateInput.value) {
+        const paymentDate = window.EdtspDateField.getValue(dateInput);
+        if (!paymentDate) {
             setFieldError(dateInput, "Enter a valid payment date.");
             dateInput.focus();
             return;
         }
 
-        if (dateInput.max && dateInput.value > dateInput.max) {
+        if (dateInput.max && paymentDate > dateInput.max) {
             setFieldError(dateInput, "Payment date cannot be in the future.");
             dateInput.focus();
             return;
@@ -865,7 +859,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({
                     accountId: trainee.value,
                     amount,
-                    paymentDate: dateInput.value,
+                    paymentDate,
                     method,
                     referenceNumber: reference,
                     remarks: remarksInput.value.trim()
@@ -884,6 +878,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             form.reset();
+            window.EdtspDateField.setValue(dateInput, "");
             closePaymentModal();
             await loadPayments();
             setFeedback(data.message || "Payment recorded successfully.");
@@ -936,8 +931,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const dateInput = document.getElementById("editPaymentDate");
 
-        dateInput.max = todayValue();
-        dateInput.value = String(transaction.paymentDate || "").slice(0, 10);
+
+        window.EdtspDateField.setValue(dateInput, String(transaction.paymentDate || "").slice(0, 10));
 
         if (realtime) realtime.watch("payment", transaction.id);
 
@@ -1147,13 +1142,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
-            if (!dateInput.value) {
+            const paymentDate = window.EdtspDateField.getValue(dateInput);
+            if (!paymentDate) {
                 setFieldError(dateInput, "Enter a valid payment date.");
                 dateInput.focus();
                 return;
             }
 
-            if (dateInput.max && dateInput.value > dateInput.max) {
+            if (dateInput.max && paymentDate > dateInput.max) {
                 setFieldError(dateInput, "Payment date cannot be in the future.");
                 dateInput.focus();
                 return;
@@ -1196,7 +1192,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         }),
                         body: JSON.stringify({
                             amount,
-                            paymentDate: dateInput.value,
+                            paymentDate,
                             method,
                             referenceNumber: reference,
                             remarks: remarksInput.value.trim(),

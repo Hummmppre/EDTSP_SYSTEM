@@ -8,6 +8,16 @@
     let socket = null;
     let currentWatch = null;
     const listeners = new Set();
+    const programListeners = new Set();
+
+    function invalidateProgramOptions() {
+        programListeners.forEach(listener => listener());
+    }
+
+    // Fallback when Socket.IO is unavailable or temporarily disconnected.
+    window.addEventListener("focus", () => {
+        if (!socket?.connected) invalidateProgramOptions();
+    });
 
     function readToken() {
         return (
@@ -31,7 +41,14 @@
 
         socket.on("connect", () => {
             if (currentWatch) socket.emit("watch", currentWatch);
+            // Catch creates that happened before the socket connected or
+            // while it was disconnected.
+            invalidateProgramOptions();
         });
+
+        socket.on("program:created", invalidateProgramOptions);
+        socket.on("program:deleted", invalidateProgramOptions);
+        socket.on("batch:deleted", invalidateProgramOptions);
 
         socket.on("record:updated", payload => {
             listeners.forEach(listener => {
@@ -78,6 +95,11 @@
             listeners.add(listener);
 
             return () => listeners.delete(listener);
+        },
+
+        onProgramOptionsInvalidated(listener) {
+            programListeners.add(listener);
+            return () => programListeners.delete(listener);
         },
 
         disconnect() {
