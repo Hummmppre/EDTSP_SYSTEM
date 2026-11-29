@@ -13,9 +13,61 @@ const {
   hasServiceAccess,
 } = require("./integrations/googleScopes");
 const { resolveField } = require("./integrationCredentials");
+const {
+  parseMasterKey,
+  encryptFields,
+  decryptFields,
+} = require("./credentialCrypto");
 
+const { versionFilter, currentVersionOf, readExpectedVersion } = require('./versioning');
+const { conflict } = require('./settingsVersion');
+const clientSnapshots = new WeakMap();
 const PROVIDER = "google";
 const STATE_PURPOSE = "google-integration-oauth";
+const TOKEN_STORAGE = "google-account";
+const UNREADABLE_REASON =
+  "The saved Google connection could not be read. Reconnect the Google account.";
+
+// The master key is cached because parsing it on every request is wasteful and
+// the value only changes when the server restarts.
+let cachedRawKey = null;
+let cachedMasterKey = null;
+let legacyTokenWarned = false;
+
+function tokenMasterKey(env = process.env) {
+  const raw = String(env.INTEGRATION_ENCRYPTION_KEY || "");
+
+  if (raw !== cachedRawKey) {
+    cachedMasterKey = parseMasterKey(raw);
+    cachedRawKey = raw;
+  }
+
+  return cachedMasterKey;
+}
+
+function hasEncryptedToken(credential) {
+  return Boolean(
+    credential &&
+      credential.refreshTokenCiphertext &&
+      credential.refreshTokenIv &&
+      credential.refreshTokenAuthTag,
+  );
+}
+
+function openRefreshToken(credential) {
+  const fields = decryptFields(
+    TOKEN_STORAGE,
+    {
+      ciphertext: credential.refreshTokenCiphertext,
+      iv: credential.refreshTokenIv,
+      authTag: credential.refreshTokenAuthTag,
+      keyVersion: credential.tokenKeyVersion,
+    },
+    tokenMasterKey(),
+  );
+
+  return fields.refreshToken || "";
+}
 
 const SERVICE_LABELS = {
   calendar: "Google Calendar",
@@ -105,30 +157,85 @@ async function readConnection() {
     provider: PROVIDER,
   }).lean();
   const envRefreshToken = process.env.GOOGLE_CALENDAR_REFRESH_TOKEN || "";
+  const encrypted = hasEncryptedToken(credential);
+  // The plaintext field is not selected, so an unmigrated record is identified
+  // by its connection metadata instead of by the token itself.
+  const storedCredential = Boolean(
+    credential && (credential.accountEmail || credential.connectedAt),
+  );
+  const legacyToken =
+    Boolean(credential && credential.refreshToken) && !encrypted;
+  let refreshToken = "";
+  let source = "";
+  let unreadable = false;
+  let keyMissing = false;
+
+  if (encrypted) {
+    try {
+      refreshToken = openRefreshToken(credential);
+      source = "database";
+    } catch (error) {
+      if (error && error.code === "encryption_not_configured") {
+        // The account still exists; without the key it just cannot be used.
+        keyMissing = true;
+      } else {
+        unreadable = true;
+        console.warn(
+          "[google] The saved Google connection could not be decrypted.",
+        );
+      }
+    }
+  } else if ((legacyToken || storedCredential) && !legacyTokenWarned) {
+    // A token saved before encryption is never used again. The migration
+    // script is the only reader of the legacy field.
+    legacyTokenWarned = true;
+    console.warn(
+      "[google] The saved Google connection is not encrypted. Run backend/scripts/migrateGoogleTokenEncryption.js to encrypt it.",
+    );
+  }
+
+  // A stored record always wins over the environment, including records that
+  // still need migration or cannot be read.
+  if (!encrypted && !legacyToken && !storedCredential && envRefreshToken) {
+    refreshToken = envRefreshToken;
+    source = "environment";
+  }
 
   return {
     credential,
     envRefreshToken,
-    refreshToken: (credential && credential.refreshToken) || envRefreshToken,
-    source: credential
-      ? "database"
-      : envRefreshToken
-        ? "environment"
-        : "",
+    refreshToken,
+    source,
+    unreadable,
+    keyMissing,
+    legacyMigrationRequired: Boolean(!encrypted && (legacyToken || storedCredential)),
   };
 }
 
-function buildConnectionStatus({ credential, refreshToken, source, configured }) {
+function buildConnectionStatus({
+  credential,
+  refreshToken,
+  source,
+  configured,
+  unreadable,
+  keyMissing,
+}) {
   const scopes = credential ? credential.scopes || [] : [];
+  // A saved account is still an account when the server key is missing; it
+  // simply cannot be used until the key is configured.
+  const storedToken = hasEncryptedToken(credential);
+  const connected =
+    Boolean(refreshToken) || Boolean(keyMissing && storedToken);
 
   return {
+    version: currentVersionOf(credential),
     configured: Boolean(configured),
-    connected: Boolean(refreshToken),
-    accountEmail: credential ? credential.accountEmail || "" : "",
+    connected,
+    accountEmail: connected && credential ? credential.accountEmail || "" : "",
     scopes,
     source,
-    needsReconnect: false,
-    reconnectReason: "",
+    needsReconnect: Boolean(unreadable),
+    reconnectReason: unreadable ? UNREADABLE_REASON : "",
     calendarAuthorized: hasServiceAccess("calendar", scopes),
     sheetsAuthorized: hasServiceAccess("sheets", scopes),
   };
@@ -143,7 +250,7 @@ async function readAccountEmail(client) {
     return userInfo.data.email || "";
   } catch (error) {
     console.warn(
-      `[google] Connected account email unavailable: ${error.message}`,
+      '[google] Connected account email unavailable.',
     );
 
     return "";
@@ -153,24 +260,47 @@ async function readAccountEmail(client) {
 async function forgetInvalidCredential({ credential, envRefreshToken }) {
   // Environment tokens are managed on the server, not by the admin portal.
   if (!credential || envRefreshToken) return false;
-
-  await GoogleCredential.deleteOne({ _id: credential._id });
-
-  return true;
+  if (!hasEncryptedToken(credential) && !credential.refreshToken) return false;
+  const result = await GoogleCredential.updateOne({ _id: credential._id, ...versionFilter(currentVersionOf(credential)) },
+    {
+      $unset: {
+        refreshToken: 1,
+        refreshTokenCiphertext: 1,
+        refreshTokenIv: 1,
+        refreshTokenAuthTag: 1,
+        tokenKeyVersion: 1,
+        accountEmail: 1,
+        scopes: 1,
+        connectedAt: 1,
+      },
+      $inc: { __v: 1 },
+    });
+  return Boolean(result.modifiedCount);
 }
 
 async function getConnectionStatus({ verify = false } = {}) {
-  const { credential, envRefreshToken, refreshToken, source } =
-    await readConnection();
+  const {
+    credential,
+    envRefreshToken,
+    refreshToken,
+    source,
+    unreadable,
+    keyMissing,
+  } = await readConnection();
   const configured = await isConfigured();
   const status = buildConnectionStatus({
     credential,
     refreshToken,
     source,
     configured,
+    unreadable,
+    keyMissing,
   });
 
-  if (!status.configured || !status.connected || !verify) return status;
+  // keyMissing has no usable token even though the account reads as connected.
+  if (!status.configured || !status.connected || !refreshToken || !verify) {
+    return status;
+  }
 
   const client = await getOAuthClient();
 
@@ -190,15 +320,15 @@ async function getConnectionStatus({ verify = false } = {}) {
     // A network blip or quota error must not look like a revoked connection.
     if (!isDeadCredentialError(error)) {
       console.warn(
-        `[google] Connection could not be verified: ${error.message}`,
+        '[google] Connection could not be verified.',
       );
 
       return status;
     }
 
-    console.warn(`[google] Stored connection was revoked: ${error.message}`);
+    console.warn('[google] Stored connection was revoked.');
 
-    await forgetInvalidCredential({ credential, envRefreshToken });
+    if (await forgetInvalidCredential({ credential, envRefreshToken })) status.version += 1;
 
     return {
       ...status,
@@ -213,10 +343,9 @@ async function getConnectionStatus({ verify = false } = {}) {
 
 // Deletes a stored credential that Google has rejected. Environment tokens are
 // left alone because the server owns them.
-async function markConnectionInvalid() {
-  const { credential, envRefreshToken } = await readConnection();
-
-  return forgetInvalidCredential({ credential, envRefreshToken });
+async function markConnectionInvalid(client) {
+  const snapshot = clientSnapshots.get(client);
+  return snapshot ? forgetInvalidCredential(snapshot) : false;
 }
 
 async function getAuthorizedClient({ service } = {}) {
@@ -229,7 +358,20 @@ async function getAuthorizedClient({ service } = {}) {
     );
   }
 
-  const { credential, refreshToken } = await readConnection();
+  const snapshot = await readConnection();
+  const { credential, refreshToken, unreadable, keyMissing } = snapshot;
+  clientSnapshots.set(client, snapshot);
+
+  if (unreadable) {
+    throw integrationError(UNREADABLE_REASON, "needs_reconnect");
+  }
+
+  if (keyMissing) {
+    throw integrationError(
+      "Server encryption is not configured, so the saved Google account cannot be used.",
+      "encryption_not_configured",
+    );
+  }
 
   if (!refreshToken) {
     throw integrationError(
@@ -238,7 +380,7 @@ async function getAuthorizedClient({ service } = {}) {
     );
   }
 
-  if (service && credential && !hasServiceAccess(service, credential.scopes)) {
+  if (service && hasEncryptedToken(credential) && !hasServiceAccess(service, credential.scopes)) {
     throw integrationError(
       `The saved Google connection does not include ${SERVICE_LABELS[service]} access. Reconnect the Google account and approve the requested permissions.`,
       "missing_scope",
@@ -271,7 +413,10 @@ async function buildAuthUrl(state) {
   });
 }
 
-async function exchangeCode(code) {
+async function exchangeCode(code, version) {
+  const predicate = versionFilter(version);
+  const existing = await GoogleCredential.findOne({ provider: PROVIDER }).select('__v').lean();
+  if (currentVersionOf(existing) !== version) throw conflict(currentVersionOf(existing));
   const client = await getOAuthClient();
 
   if (!client) {
@@ -280,6 +425,10 @@ async function exchangeCode(code) {
       "not_configured",
     );
   }
+
+  // Require the key before exchanging the code so a missing key never burns
+  // an authorization code or writes a plaintext token.
+  const key = tokenMasterKey();
 
   const { tokens } = await client.getToken(code);
 
@@ -302,37 +451,45 @@ async function exchangeCode(code) {
     accountEmail = userInfo.data.email || "";
   } catch (error) {
     // The integration still works without the email; it is display-only.
-    console.warn(`[google] Connected account email unavailable: ${error.message}`);
+    console.warn('[google] Connected account email unavailable.');
   }
 
-  const existing = await GoogleCredential.findOne({
-    provider: PROVIDER,
-  }).lean();
   const grantedScopes = parseScopes(tokens.scope);
-
-  if (!accountEmail) {
-    accountEmail = (existing && existing.accountEmail) || "";
-  }
-
-  await GoogleCredential.findOneAndUpdate(
-    { provider: PROVIDER },
-    {
-      provider: PROVIDER,
-      refreshToken: tokens.refresh_token,
-      scopes: grantedScopes.length
-        ? grantedScopes
-        : (existing && existing.scopes) || [],
-      accountEmail,
-      connectedAt: new Date(),
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+  const sealed = encryptFields(
+    TOKEN_STORAGE,
+    { refreshToken: tokens.refresh_token },
+    key,
   );
+
+  try {
+    const saved = await GoogleCredential.findOneAndUpdate(
+      { provider: PROVIDER, ...predicate },
+      { $inc: { __v: 1 }, $set: {
+        refreshTokenCiphertext: sealed.ciphertext,
+        refreshTokenIv: sealed.iv,
+        refreshTokenAuthTag: sealed.authTag,
+        tokenKeyVersion: sealed.keyVersion,
+        scopes: grantedScopes, accountEmail, connectedAt: new Date(),
+      }, $unset: { refreshToken: 1 } },
+      { upsert: !existing && version === 0, new: true, setDefaultsOnInsert: true },
+    );
+    if (!saved) throw conflict(currentVersionOf(await GoogleCredential.findOne({ provider: PROVIDER }).select('__v').lean()));
+  } catch (error) {
+    if (error.code === 11000) throw conflict(currentVersionOf(await GoogleCredential.findOne({ provider: PROVIDER }).select('__v').lean()));
+    throw error;
+  }
 }
 
-async function disconnect() {
+async function disconnect(version) {
+  const predicate = versionFilter(version);
   const { credential, envRefreshToken } = await readConnection();
+  if (version !== currentVersionOf(credential)) throw conflict(currentVersionOf(credential));
 
-  if (!credential) {
+  const hasToken = Boolean(
+    credential && (hasEncryptedToken(credential) || credential.refreshToken),
+  );
+
+  if (!hasToken) {
     if (envRefreshToken) {
       throw integrationError(
         "This connection comes from the server's GOOGLE_CALENDAR_REFRESH_TOKEN variable. Remove it on the server to disconnect.",
@@ -343,19 +500,22 @@ async function disconnect() {
     return { disconnected: false, accountEmail: "" };
   }
 
-  const client = await getOAuthClient();
-
-  if (client) {
-    try {
-      await client.revokeToken(credential.refreshToken);
-    } catch (error) {
-      // The local token is deleted regardless; the admin can also revoke
-      // access from their Google account.
-      console.warn(`[google] Token revoke failed: ${error.message}`);
-    }
-  }
-
-  await GoogleCredential.deleteOne({ _id: credential._id });
+  // Local unlink only. Remote grant revocation could invalidate a concurrent reconnect.
+  const changed = await GoogleCredential.updateOne({ _id: credential._id, ...predicate },
+    {
+      $unset: {
+        refreshToken: 1,
+        refreshTokenCiphertext: 1,
+        refreshTokenIv: 1,
+        refreshTokenAuthTag: 1,
+        tokenKeyVersion: 1,
+        accountEmail: 1,
+        scopes: 1,
+        connectedAt: 1,
+      },
+      $inc: { __v: 1 },
+    });
+  if (!changed.modifiedCount) throw conflict(currentVersionOf((await readConnection()).credential));
 
   return {
     disconnected: true,
@@ -363,11 +523,13 @@ async function disconnect() {
   };
 }
 
-function signState({ adminId, returnTo }) {
+function signState({ adminId, returnTo, version }) {
+  versionFilter(version);
   return jwt.sign(
     {
       purpose: STATE_PURPOSE,
       adminId: String(adminId),
+      version,
       returnTo: returnTo || "",
     },
     process.env.JWT_SECRET,
@@ -378,7 +540,7 @@ function signState({ adminId, returnTo }) {
 function verifyState(state) {
   const payload = jwt.verify(state, process.env.JWT_SECRET);
 
-  if (!payload || payload.purpose !== STATE_PURPOSE) {
+  if (!payload || payload.purpose !== STATE_PURPOSE || readExpectedVersion(payload).invalid) {
     throw new Error("Invalid Google authorization state.");
   }
 
@@ -396,6 +558,7 @@ module.exports = {
   isMissingScopeError,
   isConfigured,
   isServiceEnabled,
+  readConnection,
   getConnectionStatus,
   markConnectionInvalid,
   getAuthorizedClient,

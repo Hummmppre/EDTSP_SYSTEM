@@ -56,7 +56,7 @@ test("database credentials override env and store no plaintext", async () => {
   await saveOverride({
     card: "brevo",
     fields: { apiKey: "db-brevo-key" },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
 
   const field = await resolveField("brevo", "apiKey");
@@ -74,7 +74,7 @@ test("unreadable credentials fail closed instead of falling back to env", async 
   await saveOverride({
     card: "brevo",
     fields: { apiKey: "db-brevo-key" },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
   await IntegrationCredential.updateOne(
     { integration: "brevo" },
@@ -96,7 +96,7 @@ test("Google Calendar writes the shared OAuth record and its own calendar ID", a
       clientSecret: "db-google-secret",
       calendarId: "team-calendar",
     },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
 
   const oauth = await IntegrationCredential.findOne({
@@ -112,11 +112,34 @@ test("Google Calendar writes the shared OAuth record and its own calendar ID", a
   assert.equal((await resolveField("google-calendar", "calendarId")).value, "team-calendar");
 });
 
+test('a failed second Google target aborts the shared write and its generation', async t => {
+  const original = IntegrationCredential.updateOne;
+  let writes = 0;
+  t.mock.method(IntegrationCredential, 'updateOne', function (...args) {
+    if (++writes === 2) throw new Error('injected failure');
+    return original.apply(this, args);
+  });
+  await assert.rejects(saveOverride({ card: 'google-calendar', version: 0, adminId: ADMIN_ID,
+    fields: { clientId: 'test-id', clientSecret: 'test-secret', calendarId: 'test-calendar' },
+  }), /injected failure/);
+  assert.equal(await IntegrationCredential.countDocuments(), 0);
+  assert.equal((await SystemSettings.findOne()).credentialGeneration, 0);
+});
+
+test('two Google cards clearing the same generation have exactly one winner', async () => {
+  const outcomes = await Promise.allSettled(['google-calendar', 'google-sheets'].map(
+    card => clearOverride(card, { version: 0 }),
+  ));
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.find(result => result.status === 'rejected').reason.code, 'VERSION_CONFLICT');
+  assert.equal((await SystemSettings.findOne()).credentialGeneration, 1);
+});
+
 test("metadata reports sources, completeness, staleness, and no values", async () => {
   await saveOverride({
     card: "google-auth",
     fields: { clientId: "db-google-id", clientSecret: "db-google-secret" },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
   await upsertValidationStatus({
     card: "google-auth",
@@ -141,10 +164,10 @@ test("clear removes overrides and restores env resolution", async () => {
   await saveOverride({
     card: "brevo",
     fields: { apiKey: "db-brevo-key" },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
 
-  const cleared = await clearOverride("brevo");
+  const cleared = await clearOverride('brevo', { version: 1 });
   const field = await resolveField("brevo", "apiKey");
 
   assert.deepEqual(cleared.clearedKeys, ["brevo"]);
@@ -158,7 +181,7 @@ test("reCAPTCHA stores the site key as a public setting", async () => {
   await saveOverride({
     card: "recaptcha",
     fields: { secretKey: key, siteKey: key },
-    adminId: ADMIN_ID,
+    version: 0, adminId: ADMIN_ID,
   });
 
   const settings = await SystemSettings.findOne().lean();
@@ -166,7 +189,7 @@ test("reCAPTCHA stores the site key as a public setting", async () => {
   assert.equal(settings.recaptchaSiteKey, key);
   assert.equal((await resolveField("recaptcha", "siteKey")).source, "database");
 
-  await clearOverride("recaptcha");
+  await clearOverride('recaptcha', { version: 1 });
 
   assert.equal(
     (await SystemSettings.findOne().lean()).recaptchaSiteKey,

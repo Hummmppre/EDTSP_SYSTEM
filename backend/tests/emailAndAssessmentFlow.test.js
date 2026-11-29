@@ -173,6 +173,7 @@ beforeEach(async () => {
     googleSheetsEnabled: true,
   });
   await saveOverride({
+    version: (await SystemSettings.findOne()).credentialGeneration,
     card: "brevo",
     fields: { apiKey: "xkeysib-test-brevo-key" },
     adminId: admin1._id,
@@ -218,11 +219,13 @@ test("googleAuth validator accepts hyphens and underscores in Google Client ID",
 
 test("getPublicSystemSettings returns DB-resolved recaptchaSiteKey and googleClientId", async () => {
   await saveOverride({
+    version: (await SystemSettings.findOne()).credentialGeneration,
     card: "recaptcha",
     fields: { siteKey: "6Le-db-site-key", secretKey: "6Le-db-secret-key" },
     adminId: admin1._id,
   });
   await saveOverride({
+    version: (await SystemSettings.findOne()).credentialGeneration,
     card: "google-auth",
     fields: {
       clientId: "998877-app_id-1.apps.googleusercontent.com",
@@ -251,6 +254,7 @@ test("authController signup honors DB-stored recaptcha secret key", async (t) =>
   assert.equal(missingKeyRes.statusCode, 503);
 
   await saveOverride({
+    version: (await SystemSettings.findOne()).credentialGeneration,
     card: "recaptcha",
     fields: { siteKey: "6Le-db-site-key", secretKey: "6Le-db-secret-key" },
     adminId: admin1._id,
@@ -302,7 +306,7 @@ test("submitAssessment validates input, transitions Pending -> Completed, emails
 
   const emptyRes = mockRes();
   await submitAssessment(
-    { params: { id: String(assessment._id) }, user: { id: String(trainee._id) }, body: { submissionNotes: "   " } },
+    { params: { id: String(assessment._id) }, user: { id: String(trainee._id) }, body: { version: assessment.__v, submissionNotes: "   " } },
     emptyRes,
   );
   assert.equal(emptyRes.statusCode, 400);
@@ -312,7 +316,7 @@ test("submitAssessment validates input, transitions Pending -> Completed, emails
     {
       params: { id: String(assessment._id) },
       user: { id: String(trainee._id) },
-      body: { submissionNotes: "Completed all sterilization checkpoints." },
+      body: { version: assessment.__v, submissionNotes: "Completed all sterilization checkpoints." },
     },
     okRes,
   );
@@ -330,7 +334,7 @@ test("submitAssessment validates input, transitions Pending -> Completed, emails
     {
       params: { id: String(assessment._id) },
       user: { id: String(trainee._id) },
-      body: { submissionNotes: "Second try" },
+      body: { version: okRes.body.assessment.__v, submissionNotes: "Second try" },
     },
     dupRes,
   );

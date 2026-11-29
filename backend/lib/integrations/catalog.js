@@ -77,7 +77,7 @@ const INTEGRATIONS = Object.freeze({
 });
 
 function getDefinition(card) {
-  return INTEGRATIONS[card] || null;
+  return Object.hasOwn(INTEGRATIONS, card) ? INTEGRATIONS[card] : null;
 }
 
 function isCard(card) {
@@ -89,7 +89,7 @@ function getFieldDefinition(card, fieldName) {
 
   if (!definition) return null;
 
-  return definition.fields[fieldName] || null;
+  return Object.hasOwn(definition.fields, fieldName) ? definition.fields[fieldName] : null;
 }
 
 function getRequiredFields(card) {
@@ -165,7 +165,7 @@ function validateFieldNames(card, fields) {
   }
 
   for (const [fieldName, value] of Object.entries(fields)) {
-    if (!definition.fields[fieldName]) {
+    if (!Object.hasOwn(definition.fields, fieldName)) {
       errors.push({ field: fieldName, code: "unknown_field" });
       continue;
     }

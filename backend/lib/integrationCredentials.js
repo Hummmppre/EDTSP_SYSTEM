@@ -22,6 +22,9 @@ const {
   isStale,
 } = require("./integrationStatus");
 
+const { settingsRecord, conflict } = require('./settingsVersion');
+const { versionFilter } = require('./versioning');
+
 const CARD_INTEGRATIONS = [
   "google-auth",
   "brevo",
@@ -264,6 +267,8 @@ async function getMetadata(card, options = {}) {
 
   if (!definition) return null;
 
+  // Read the fence first: a concurrent commit can only make this token stale.
+  const version = (await settingsRecord()).credentialGeneration ?? 0;
   const resolved = await resolveIntegration(card, options);
   const status = await getValidationStatus(card);
   const credentialUpdatedAt = await credentialUpdatedAtFor(card);
@@ -315,6 +320,7 @@ async function getMetadata(card, options = {}) {
 
   return {
     integration: card,
+    version,
     configured: resolved.complete,
     complete: resolved.complete,
     fields,
@@ -322,7 +328,7 @@ async function getMetadata(card, options = {}) {
   };
 }
 
-async function writeStorageTarget(target, values, adminId, env) {
+async function writeStorageTarget(target, values, adminId, env, session) {
   const payload = {};
 
   for (const fieldName of target.fields) {
@@ -348,43 +354,27 @@ async function writeStorageTarget(target, values, adminId, env) {
     },
   };
 
-  async function attempt() {
-    return IntegrationCredential.findOneAndUpdate(
-      { integration: target.storageIntegration },
-      update,
-      {
-        upsert: true,
-        returnDocument: "after",
-        setDefaultsOnInsert: true,
-      },
-    ).lean();
-  }
-
-  try {
-    return await attempt();
-  } catch (error) {
-    if (error && error.code === 11000) {
-      return attempt();
-    }
-
-    throw error;
-  }
+  await IntegrationCredential.updateOne({ integration: target.storageIntegration }, update,
+    { upsert: true, session });
 }
 
-async function restoreCredential(storageIntegration, snapshot) {
-  if (!snapshot) {
-    await IntegrationCredential.deleteOne({ integration: storageIntegration });
-    return;
-  }
-
-  await IntegrationCredential.replaceOne(
-    { integration: storageIntegration },
-    snapshot,
-    { upsert: true },
-  );
+async function mutateConfig(version, settingsFields, write) {
+  versionFilter(version); // Reject missing or malformed generations even for direct callers.
+  const { _id } = await settingsRecord();
+  const predicate = version === 0 ? { $or: [{ credentialGeneration: 0 },
+    { credentialGeneration: { $exists: false } }] } : { credentialGeneration: version };
+  // No nontransactional fallback: never compensate by restoring old secrets.
+  await SystemSettings.db.transaction(async session => {
+    const changed = await SystemSettings.updateOne({ _id, ...predicate }, {
+      $inc: { credentialGeneration: 1, ...(Object.keys(settingsFields).length ? { __v: 1 } : {}) },
+      ...(Object.keys(settingsFields).length ? { $set: settingsFields } : {}),
+    }, { session });
+    if (!changed.matchedCount) throw conflict((await settingsRecord()).credentialGeneration ?? 0);
+    await write(session);
+  });
 }
 
-async function saveOverride({ card, fields, adminId, env = process.env }) {
+async function saveOverride({ card, fields, adminId, version, env = process.env }) {
   const definition = getDefinition(card);
 
   if (!definition) {
@@ -421,85 +411,18 @@ async function saveOverride({ card, fields, adminId, env = process.env }) {
   }
 
   const targets = getStorageTargets(card);
-  const snapshots = new Map();
-  const written = [];
-
-  for (const target of targets) {
-    const snapshot = await IntegrationCredential.findOne({
-      integration: target.storageIntegration,
-    }).lean();
-
-    snapshots.set(target.storageIntegration, snapshot);
+  const settingsFields = {};
+  for (const field of getSettingFields(card)) {
+    if (Object.hasOwn(fields, field.name)) settingsFields[field.setting] = String(fields[field.name]);
   }
-
-  const settingFields = getSettingFields(card);
-  const previousSettings = settingFields.length
-    ? await SystemSettings.findOne().lean()
-    : null;
-  let settingsWritten = false;
-
-  try {
-    for (const target of targets) {
-      const record = await writeStorageTarget(target, fields, adminId, env);
-
-      if (record) written.push(target.storageIntegration);
-    }
-
-    for (const field of settingFields) {
-      if (!Object.prototype.hasOwnProperty.call(fields, field.name)) continue;
-
-      await SystemSettings.findOneAndUpdate(
-        {},
-        { $set: { [field.setting]: String(fields[field.name]) } },
-        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-      );
-      settingsWritten = true;
-    }
-  } catch (error) {
-    for (const storageIntegration of written.reverse()) {
-      try {
-        await restoreCredential(
-          storageIntegration,
-          snapshots.get(storageIntegration),
-        );
-      } catch (restoreError) {
-        console.error(
-          `[integration-credentials] Could not restore ${storageIntegration}: ${restoreError.message}`,
-        );
-      }
-    }
-
-    if (settingsWritten) {
-      try {
-        await SystemSettings.findOneAndUpdate(
-          {},
-          {
-            $set: {
-              recaptchaSiteKey:
-                previousSettings && previousSettings.recaptchaSiteKey
-                  ? previousSettings.recaptchaSiteKey
-                  : "",
-            },
-          },
-          { upsert: true },
-        );
-      } catch (restoreError) {
-        console.error(
-          `[integration-credentials] Could not restore the reCAPTCHA site key: ${restoreError.message}`,
-        );
-      }
-    }
-
-    throw new CredentialWriteError(
-      "The integration credential could not be stored.",
-      { cause: error },
-    );
-  }
+  await mutateConfig(version, settingsFields, async session => {
+    for (const target of targets) await writeStorageTarget(target, fields, adminId, env, session);
+  });
 
   return getMetadata(card, { env });
 }
 
-async function clearOverride(card, { env = process.env } = {}) {
+async function clearOverride(card, { version, env = process.env } = {}) {
   if (!encryptionConfigured(env)) {
     throw new IntegrationCryptoError(
       "encryption_not_configured",
@@ -509,17 +432,9 @@ async function clearOverride(card, { env = process.env } = {}) {
 
   const keys = getStorageKeys(card);
 
-  if (keys.length) {
-    await IntegrationCredential.deleteMany({ integration: { $in: keys } });
-  }
-
-  if (card === "recaptcha") {
-    await SystemSettings.findOneAndUpdate(
-      {},
-      { $set: { recaptchaSiteKey: "" } },
-      { upsert: true },
-    );
-  }
+  await mutateConfig(version, card === 'recaptcha' ? { recaptchaSiteKey: '' } : {}, async session => {
+    await IntegrationCredential.deleteMany({ integration: { $in: keys } }, { session });
+  });
 
   return { clearedKeys: keys };
 }

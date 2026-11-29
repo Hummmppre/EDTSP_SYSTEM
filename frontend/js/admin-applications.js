@@ -58,7 +58,6 @@ document.addEventListener("DOMContentLoaded", () => {
     feedback: document.getElementById("applicationFeedback"),
     search: document.getElementById("applicationSearch"),
     status: document.getElementById("applicationStatusFilter"),
-    exportBtn: document.getElementById("exportBtn"),
     pending: document.getElementById("pendingCount"),
     approved: document.getElementById("approvedCount"),
     rejected: document.getElementById("rejectedCount"),
@@ -628,6 +627,7 @@ document.addEventListener("DOMContentLoaded", () => {
             decision,
             publicNote,
             internalNote: elements.internalNote.value.trim(),
+            version: state.selected.version,
           }),
         },
       );
@@ -690,6 +690,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const data = await api(`/admin/applications/${application._id}`, {
         method: "DELETE",
+        body: JSON.stringify({ version: application.version }),
       });
 
       // Closing the detail view also dismisses the confirmation popup.
@@ -718,60 +719,6 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       elements.confirmDelete.disabled = false;
       elements.confirmDelete.textContent = "Confirm Delete";
-    }
-  }
-
-  // ---------- Export ----------
-
-  async function exportCsv() {
-    const params = new URLSearchParams();
-
-    if (elements.status.value !== "all") {
-      params.set("status", elements.status.value);
-    }
-
-    const search = elements.search.value.trim();
-
-    if (search) {
-      params.set("search", search);
-    }
-
-    elements.exportBtn.disabled = true;
-
-    try {
-      const response = await fetch(
-        `${API_BASE}/admin/applications/export?${params.toString()}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-
-      if (response.status === 401) {
-        localStorage.removeItem("edtspToken");
-        localStorage.removeItem("edtspUser");
-        sessionStorage.removeItem("edtspToken");
-        sessionStorage.removeItem("edtspUser");
-        window.location.href = "../login.html";
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error("Unable to export applications.");
-      }
-
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-
-      link.href = url;
-      link.download = `applications-${new Date().toISOString().slice(0, 10)}.csv`;
-
-      document.body.append(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setFeedback(error.message || "Unable to export applications.");
-    } finally {
-      elements.exportBtn.disabled = false;
     }
   }
 
@@ -831,9 +778,6 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     openApplicationFromRow(row);
   });
-  if (elements.exportBtn) {
-    elements.exportBtn.addEventListener("click", exportCsv);
-  }
   elements.confirm.addEventListener("click", submitDecision);
   elements.cancel.addEventListener("click", closeModal);
   elements.close.addEventListener("click", closeModal);

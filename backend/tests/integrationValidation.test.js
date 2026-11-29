@@ -337,6 +337,10 @@ test("registry never throws and does not expose credentials", async () => {
   const unknown = await validateIntegration("unknown", { values: {} });
 
   assert.equal(unknown.code, "unknown_integration");
+  for (const name of ["constructor", "__proto__", "toString"]) {
+    const inherited = await validateIntegration(name, { values: {} });
+    assert.equal(inherited.code, "unknown_integration");
+  }
 
   const result = await validateIntegration("brevo", {
     values: fixtures.values.brevo,

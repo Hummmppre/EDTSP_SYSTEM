@@ -5,8 +5,10 @@ const {
     listAssignableTraineesForCows,
     createCow,
     updateCow,
+    deleteCow,
     listActivities,
-    createActivity
+    createActivity,
+    updateActivity
 } = require("../controllers/cowAdminController");
 
 const { getMyCowMaintenance } = require("../controllers/cowController");
@@ -33,6 +35,13 @@ adminCowRoutes.put(
     adminOnly,
     updateCow
 );
+adminCowRoutes.delete(
+    "/:cowId",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    deleteCow
+);
 adminCowRoutes.get("/activities", protect, adminOnly, listActivities);
 adminCowRoutes.post(
     "/activities",
@@ -40,6 +49,13 @@ adminCowRoutes.post(
     protect,
     adminOnly,
     createActivity
+);
+adminCowRoutes.put(
+    "/activities/:activityId",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    updateActivity
 );
 
 // /api/trainee/cows

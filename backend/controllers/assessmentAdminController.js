@@ -1,6 +1,7 @@
 
 const mongoose = require("mongoose");
 const Assessment = require("../models/Assessment");
+const { AssessmentError, conflict, mutateCohort, cohortError } = require("../lib/assessmentCohort");
 const User = require("../models/User");
 const {
     sendAssessmentAssigned,
@@ -16,8 +17,7 @@ const { notifyRecordUpdated } = require("../lib/realtime");
 const { listAssignableTrainees } = require("../lib/traineeEligibility");
 const {
     MESSAGES,
-    sniffContentType,
-    safeFilename,
+    validateUploads,
     storeUploadedFile,
     deleteUploadedFile,
     streamDocumentFile
@@ -58,6 +58,18 @@ function parseDueDate(value) {
     return Assessment.schema.path("dueDate").cast(value);
 }
 
+function validateAssessmentUpload(file) {
+    return file ? validateUploads([{ file, documentType: "assessment" }]) : null;
+}
+
+async function storeAssessmentAttachment(upload, user) {
+    const { filename, contentType, size, buffer, documentType } = upload.files[0];
+    const fileId = String(await storeUploadedFile({
+        filename, contentType, buffer, documentType, userId: user?.id
+    }));
+    return { fileId, filename, contentType, size };
+}
+
 // ADMIN: Create and assign an assessment
 const createAssessment = async (req, res) => {
     let storedFileId = null;
@@ -87,12 +99,12 @@ const createAssessment = async (req, res) => {
             !Array.isArray(traineeIds) ||
             traineeIds.length === 0 ||
             !assessmentTitle ||
-            !subject ||
+
             totalScore === undefined
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Please provide trainees, title, subject, and total score."
+                message: "Please provide trainees, title, and total score."
             });
         }
 
@@ -126,24 +138,9 @@ const createAssessment = async (req, res) => {
             });
         }
 
-        let attachment = null;
-
-        if (req.file) {
-            const contentType = sniffContentType(req.file.buffer);
-
-            if (!contentType) {
-                return res.status(400).json({
-                    success: false,
-                    message: MESSAGES.wrongType
-                });
-            }
-
-            attachment = {
-                fileId: null,
-                filename: safeFilename(req.file.originalname),
-                contentType,
-                size: req.file.size
-            };
+        const upload = validateAssessmentUpload(req.file);
+        if (upload?.error) {
+            return res.status(400).json({ success: false, message: upload.error });
         }
 
         // Validate trainee IDs
@@ -208,34 +205,27 @@ const createAssessment = async (req, res) => {
         }
         // Write the optional brief once and let every record share it; a
         // failed insert removes both the records and the stored file.
-        if (attachment) {
-            storedFileId = String(
-                await storeUploadedFile({
-                    buffer: req.file.buffer,
-                    filename: attachment.filename,
-                    contentType: attachment.contentType,
-                    userId: req.user && req.user.id,
-                    documentType: "assessment"
-                })
-            );
-
-            attachment.fileId = storedFileId;
-        }
+        const attachment = upload ? await storeAssessmentAttachment(upload, req.user) : null;
+        if (attachment) storedFileId = attachment.fileId;
 
         let assessments;
 
         try {
+            const assignmentId = new mongoose.Types.ObjectId();
+            const assessmentDate = new Date();
             // Create one assessment record for each trainee
             assessments = await Assessment.insertMany(
                 trainees.map(trainee => ({
                     user: trainee._id,
+                    assignmentId,
                     assessmentTitle: assessmentTitle.trim(),
-                    subject: subject.trim(),
+                    subject: typeof subject === "string" ? subject.trim() : "",
                     assessmentType: assessmentType || "",
                     totalScore: Number(totalScore),
                     // The assessment is dated when the admin creates it.
-                    assessmentDate: new Date(),
+                    assessmentDate,
                     dueDate: parsedDueDate,
+                    instructions: remarks || "",
                     remarks: remarks || "",
                     status: "Pending",
                     ...(attachment ? { attachment } : {})
@@ -376,6 +366,85 @@ const getAllTrainees = async (req, res) => {
 };
 
 
+const DETAIL_FIELDS = new Set(["assessmentTitle", "subject", "assessmentType", "dueDate", "instructions"]);
+const DUPLICATE_TITLE_MESSAGE = "One or more affected trainees already have an assessment with this title.";
+
+// ADMIN: Edit assignment details without changing grading or submission data.
+const updateAssessmentDetails = async (req, res) => {
+    const fail = (status, message) => res.status(status).json({ success: false, message });
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return fail(404, "Assessment not found.");
+
+    const body = req.body ?? {};
+    const validBody = typeof body === "object" && !Array.isArray(body);
+    const fields = validBody ? Object.keys(body).filter(field => field !== "cohort") : [];
+    if (!validBody || (!fields.length && !req.file) || fields.some(field => !DETAIL_FIELDS.has(field))) {
+        return fail(400, "Provide only assessmentTitle, subject, assessmentType, dueDate, or instructions.");
+    }
+
+    const details = {};
+    for (const field of fields) {
+        if (field === "dueDate") {
+            try {
+                details.dueDate = parseDueDate(body.dueDate);
+            } catch {
+                return fail(400, "Please provide a valid due date.");
+            }
+            continue;
+        }
+        if (typeof body[field] !== "string") return fail(400, `${field} must be a string.`);
+        const value = body[field].trim();
+        if (field === "assessmentType") {
+            if (!Assessment.schema.path(field).enumValues.includes(value)) {
+                return fail(400, "Please provide a valid assessment type.");
+            }
+        } else if (!value && field !== "instructions") {
+            return fail(400, `${field} cannot be blank.`);
+        }
+        details[field] = value;
+    }
+
+    const upload = validateAssessmentUpload(req.file);
+    if (upload?.error) return fail(400, upload.error);
+
+    let newAttachment;
+    try {
+        const count = await mutateCohort(id, body.cohort, async ({ members, filter, options }) => {
+            if (details.assessmentTitle !== undefined) {
+                const users = members.map(member => member.user);
+                if (new Set(users.map(String)).size !== users.length || await Assessment.exists({
+                    user: { $in: users }, assessmentTitle: details.assessmentTitle,
+                    _id: { $nin: members.map(member => member._id) }
+                }).session(options.session)) throw Object.assign(new Error(DUPLICATE_TITLE_MESSAGE), { code: 11000 });
+            }
+            const update = { $inc: { __v: 1 } };
+            if (fields.length) update.$set = details;
+            if (upload) {
+                // Reuse the staged GridFS file if MongoDB retries the transaction.
+                newAttachment ??= await storeAssessmentAttachment(upload, req.user);
+                update.$push = { additionalAttachments: newAttachment };
+            }
+            const result = await Assessment.updateMany(filter, update, { ...options, runValidators: true });
+            if (result.matchedCount !== members.length) throw conflict();
+            return result.matchedCount;
+        });
+        return res.status(200).json({ success: true, count });
+    } catch (error) {
+        // Retain the blob on ambiguous outcomes rather than breaking a committed reference.
+        if (newAttachment && (error instanceof AssessmentError || error.code === 11000 || error.name === "ValidationError")) {
+            try {
+                if (!(await Assessment.exists({ "additionalAttachments.fileId": newAttachment.fileId }).read("primary"))) {
+                    await deleteUploadedFile(newAttachment.fileId);
+                }
+            } catch (cleanupError) {
+                console.error("Unable to confirm assessment attachment is unreferenced:", cleanupError);
+            }
+        }
+        if (error.code === 11000) return fail(409, DUPLICATE_TITLE_MESSAGE);
+        return cohortError(res, error, "Unable to update assessment details.");
+    }
+};
+
 // ADMIN: Grade an assessment
 const gradeAssessment = async (req, res) => {
     try {
@@ -502,7 +571,13 @@ const deleteAssessment = async (req, res) => {
             });
         }
 
-        const assessment = await Assessment.findByIdAndDelete(req.params.id);
+        const expected = readExpectedVersion(req.body);
+        if (expected.invalid) return res.status(400).json({ success: false, message: "A valid version is required." });
+        const assessment = await Assessment.findOneAndDelete({ _id: req.params.id, ...versionFilter(expected.value) });
+        if (!assessment) {
+            const current = await Assessment.findById(req.params.id);
+            if (current) return sendVersionConflict(res, { currentVersion: currentVersionOf(current) });
+        }
 
         if (!assessment) {
             return res.status(404).json({
@@ -527,6 +602,55 @@ const deleteAssessment = async (req, res) => {
     }
 };
 
+const deleteAssessmentAssignment = async (req, res) => {
+    const { id } = req.params;
+    const notFound = () => res.status(404).json({ success: false, message: "Assessment not found." });
+    if (!mongoose.isObjectIdOrHexString(id)) return notFound();
+    try {
+        const count = await mutateCohort(id, req.body?.cohort, async ({ members, filter, options }) => {
+            const { deletedCount } = await Assessment.deleteMany(filter, options);
+            if (deletedCount !== members.length) throw conflict();
+            return deletedCount;
+        });
+        return res.status(200).json({ success: true, count });
+    } catch (error) {
+        return cohortError(res, error, "Unable to delete this assessment.");
+    }
+};
+
+const deleteAssessmentAttachment = async (req, res) => {
+    const { id, fileId } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+        return res.status(404).json({ success: false, message: "Assessment not found." });
+    }
+    if (typeof fileId !== "string" || !mongoose.isObjectIdOrHexString(fileId)) {
+        return res.status(400).json({ success: false, message: "Invalid file ID." });
+    }
+
+    try {
+        const target = fileId.toLowerCase();
+        const cohort = await mutateCohort(id, req.body?.cohort, async ({ members, filter, options }) => {
+            if (!members.some(m => m.attachment?.fileId === target || m.additionalAttachments?.some(f => f.fileId === target))) {
+                throw new AssessmentError(404, "This assessment has no matching brief file.");
+            }
+            // Touch every member to serialize against grades/submissions, even when
+            // historical members have different files. Increment once per record.
+            const writes = members.map((m, i) => ({ updateOne: {
+                filter: filter.$or[i], update: { $inc: { __v: 1 },
+                    ...(m.attachment?.fileId === target && { $unset: { attachment: "" } }),
+                    ...(m.additionalAttachments?.some(f => f.fileId === target) && { $pull: { additionalAttachments: { fileId: target } } })
+                }
+            } }));
+            const result = await Assessment.bulkWrite(writes, options);
+            if (result.matchedCount !== members.length) throw conflict();
+            return members.map(m => ({ id: String(m._id), version: currentVersionOf(m) + 1 }));
+        });
+        return res.status(200).json({ success: true, cohort, message: "Assessment attachment deleted." });
+    } catch (error) {
+        return cohortError(res, error, "Unable to delete this assessment attachment.");
+    }
+};
+
 // ADMIN/TRAINEE: Open the optional file attached to an assessment
 const getAssessmentAttachment = async (req, res) => {
     try {
@@ -538,7 +662,7 @@ const getAssessmentAttachment = async (req, res) => {
         }
 
         const assessment = await Assessment.findById(req.params.id)
-            .select("user attachment submissionAttachment")
+            .select("user attachment additionalAttachments submissionAttachment")
             .lean();
 
         if (!assessment) {
@@ -561,9 +685,17 @@ const getAssessmentAttachment = async (req, res) => {
         }
 
         const isSubmission = req.query && req.query.kind === "submission";
-        const targetFile = isSubmission
-            ? assessment.submissionAttachment
-            : assessment.attachment;
+        const fileId = req.query?.fileId;
+        let targetFile = isSubmission ? assessment.submissionAttachment : assessment.attachment;
+        if (fileId !== undefined) {
+            if (typeof fileId !== "string" || !mongoose.isObjectIdOrHexString(fileId)) {
+                return res.status(400).json({ success: false, message: "Invalid file ID." });
+            }
+            const candidates = isSubmission
+                ? [assessment.submissionAttachment]
+                : [assessment.attachment, ...(assessment.additionalAttachments || [])];
+            targetFile = candidates.find(file => file?.fileId === fileId.toLowerCase());
+        }
 
         if (!targetFile || !targetFile.fileId) {
             return res.status(404).json({
@@ -574,7 +706,7 @@ const getAssessmentAttachment = async (req, res) => {
             });
         }
 
-        return streamDocumentFile(res, targetFile);
+        return await streamDocumentFile(res, targetFile);
 
     } catch (error) {
         console.error("Get assessment attachment error:", error);
@@ -596,6 +728,9 @@ module.exports = {
     getAllAssessments,
     getAllTrainees,
     gradeAssessment,
+    updateAssessmentDetails,
     deleteAssessment,
+    deleteAssessmentAssignment,
+    deleteAssessmentAttachment,
     getAssessmentAttachment
 };

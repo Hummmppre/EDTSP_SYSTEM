@@ -905,6 +905,8 @@ if (avatarInput && avatarChoose && avatarSave) {
 
     const formData = new FormData();
 
+    if (!Number.isSafeInteger(traineeProfile?.version)) return setAvatarMessages("", "Reload your profile first.");
+    formData.append("version", traineeProfile.version);
     formData.append("avatar", pendingAvatarFile);
 
     avatarSave.disabled = true;
@@ -933,7 +935,7 @@ if (avatarInput && avatarChoose && avatarSave) {
         throw new Error(data.message || "Unable to save your profile picture.");
       }
 
-      traineeProfile = traineeProfile || {};
+      traineeProfile.version = data.version;
       traineeProfile.avatar = data.avatar;
 
       const savedPreviewUrl = pendingAvatarPreviewUrl;

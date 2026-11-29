@@ -14,7 +14,7 @@ const VALIDATORS = Object.freeze({
 });
 
 async function validateIntegration(card, { values, context = {} } = {}) {
-  const validator = VALIDATORS[card];
+  const validator = Object.hasOwn(VALIDATORS, card) ? VALIDATORS[card] : null;
 
   if (!validator) {
     return invalidResult({
@@ -26,7 +26,7 @@ async function validateIntegration(card, { values, context = {} } = {}) {
   try {
     return await validator({ values: values || {}, context });
   } catch (error) {
-    console.error(`[integration-validation] ${card} validator failed: ${error.message}`);
+    console.error(`[integration-validation] ${card} validator failed.`);
 
     return invalidResult({
       code: "provider_error",

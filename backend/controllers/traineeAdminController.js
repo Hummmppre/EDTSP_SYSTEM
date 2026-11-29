@@ -81,15 +81,16 @@ function summarize(rows) {
 
 // A profile is required before a versioned update can run. Upserting here is
 // safe: a concurrent first save is resolved by re-reading the winner.
-async function ensureProfile(userId) {
+async function ensureProfile(userId, session) {
     try {
         return await TraineeProfile.findOneAndUpdate(
             { user: userId },
             { $setOnInsert: { user: userId } },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, new: true, setDefaultsOnInsert: true, session }
         );
     } catch (error) {
         if (error && error.code === 11000) {
+            if (session) throw error;
             return TraineeProfile.findOne({ user: userId });
         }
 
@@ -293,10 +294,7 @@ const updateTrainee = async (req, res) => {
             }
         }
 
-        await ensureProfile(user._id);
 
-        // One atomic write guards the whole logical trainee record: it only
-        // matches the version the admin read and it advances that version.
         const profileUpdate = { $inc: { __v: 1 } };
 
         if (Object.keys(profileSet).length > 0) {
@@ -307,11 +305,24 @@ const updateTrainee = async (req, res) => {
             profileUpdate.$unset = { traineeId: 1 };
         }
 
-        const updatedProfile = await TraineeProfile.findOneAndUpdate(
-            { user: user._id, ...versionFilter(expectedVersion.value) },
-            profileUpdate,
-            { new: true, runValidators: true }
-        );
+        async function apply(session) {
+            if (expectedVersion.value === 0) await ensureProfile(user._id, session);
+            const updated = await TraineeProfile.findOneAndUpdate(
+                { user: user._id, ...versionFilter(expectedVersion.value) },
+                profileUpdate, { new: true, runValidators: true, session }
+            );
+            if (updated && body.accountStatus !== undefined) {
+                const result = await User.updateOne({ _id: user._id, role: "trainee" },
+                    { $set: { status: body.accountStatus } }, { session });
+                if (!result.matchedCount) throw new Error("Trainee disappeared during update.");
+            }
+            return updated;
+        }
+        const updatedProfile = body.accountStatus === undefined && expectedVersion.value !== 0 ? await apply()
+            : await mongoose.connection.transaction(async session => {
+                if (!await User.exists({ _id: user._id, role: "trainee" }).session(session)) return null;
+                return apply(session);
+            });
 
         if (!updatedProfile) {
             const currentProfile = await TraineeProfile.findOne({
@@ -324,10 +335,6 @@ const updateTrainee = async (req, res) => {
             });
         }
 
-        if (body.accountStatus !== undefined) {
-            user.status = body.accountStatus;
-            await user.save();
-        }
 
         notifyRecordUpdated({
             resource: "trainee",
@@ -389,10 +396,31 @@ const deleteTrainee = async (req, res) => {
             });
         }
 
-        const [payments, applications] = await Promise.all([
-            Payment.countDocuments({ user: user._id }),
-            TrainingApplication.countDocuments({ user: user._id })
-        ]);
+        const expected = readExpectedVersion(req.body);
+        if (expected.invalid) return res.status(400).json({ success: false, message: "A valid trainee version is required." });
+
+        const outcome = await mongoose.connection.transaction(async session => {
+            if (!await User.exists({ _id: user._id, role: "trainee" }).session(session)) return { missing: true };
+            const profile = await TraineeProfile.findOne({ user: user._id }).session(session);
+            if (currentVersionOf(profile) !== expected.value) return { conflict: currentVersionOf(profile) };
+            const payments = await Payment.countDocuments({ user: user._id }).session(session);
+            const applications = await TrainingApplication.countDocuments({ user: user._id }).session(session);
+            if (payments || applications) return { payments, applications };
+
+            // Materialize a missing legacy profile so a concurrent first edit conflicts.
+            if (!profile) await ensureProfile(user._id, session);
+            const removed = await TraineeProfile.deleteOne({ user: user._id, ...versionFilter(expected.value) }, { session });
+            if (!removed.deletedCount) throw new Error("Trainee profile changed during deletion.");
+            await User.deleteOne({ _id: user._id, role: "trainee" }, { session });
+            const unassign = { $set: { assignedTrainee: null }, $inc: { __v: 1 } };
+            await Cow.updateMany({ assignedTrainee: user._id }, unassign, { session });
+            await MaintenanceActivity.updateMany({ assignedTrainee: user._id }, unassign, { session });
+            await Assessment.deleteMany({ user: user._id }, { session });
+            return {};
+        });
+        if (outcome.missing) return res.status(404).json({ success: false, message: "Trainee not found." });
+        if (outcome.conflict !== undefined) return sendVersionConflict(res, { currentVersion: outcome.conflict });
+        const { payments, applications } = outcome;
 
         if (payments > 0 || applications > 0) {
             const blockers = [];
@@ -419,23 +447,6 @@ const deleteTrainee = async (req, res) => {
             });
         }
 
-        // The animal and the scheduled care task stay on record, but neither
-        // can keep a deleted account as its trainee. Clearing the links is what
-        // removes the record from every trainee picker in the portal.
-        await Cow.updateMany(
-            { assignedTrainee: user._id },
-            { $set: { assignedTrainee: null } }
-        );
-        await MaintenanceActivity.updateMany(
-            { assignedTrainee: user._id },
-            { $set: { assignedTrainee: null } }
-        );
-
-        // Assessments describe this trainee's own training, so they are
-        // removed with the record.
-        await Assessment.deleteMany({ user: user._id });
-        await TraineeProfile.deleteMany({ user: user._id });
-        await user.deleteOne();
 
         return res.status(200).json({
             success: true,

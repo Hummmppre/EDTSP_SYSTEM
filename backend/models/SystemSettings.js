@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const systemSettingsSchema = new mongoose.Schema(
     {
+        credentialGeneration: { type: Number, default: 0 },
         googleAuthEnabled: {
             type: Boolean,
             default: false
@@ -35,4 +36,5 @@ const systemSettingsSchema = new mongoose.Schema(
     }
 );
 
+require('../lib/versioning').exposeVersionAsJson(systemSettingsSchema);
 module.exports = mongoose.model("SystemSettings", systemSettingsSchema);

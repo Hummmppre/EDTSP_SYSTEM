@@ -2,7 +2,6 @@ const COWS_API_URL = "http://localhost:5000/api/admin/cows";
 // Only trainees enrolled in an active program may take on a cow.
 const COW_TRAINEES_API_URL =
     "http://localhost:5000/api/admin/cows/eligible-trainees";
-const CALENDAR_API_URL = "http://localhost:5000/api/integrations/google-calendar";
 
 const HEALTH_BADGES = {
     Healthy: "completed",
@@ -10,16 +9,12 @@ const HEALTH_BADGES = {
     "Under Treatment": "inactive"
 };
 
-const ACTIVITY_BADGES = {
-    Completed: "completed",
-    Pending: "pending"
-};
-
 document.addEventListener("DOMContentLoaded", () => {
 
     // Modal elements
     const cowModal = document.getElementById("cowModal");
     const activityModal = document.getElementById("activityModal");
+    const activityStatusField = document.getElementById("activityStatusField");
 
     // Modal buttons
     const addCowBtn = document.getElementById("addCowBtn");
@@ -37,6 +32,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const cowFormError = document.getElementById("cowFormError");
     const activityFormError = document.getElementById("activityFormError");
     const refreshCowRecord = document.getElementById("refreshCowRecord");
+    const deleteCowBtn = document.getElementById("deleteCowBtn");
+    const deleteCowModal = document.getElementById("deleteCowModal");
+    const deleteCowName = document.getElementById("deleteCowName");
+    const deleteCowError = document.getElementById("deleteCowError");
+    const confirmDeleteCow = document.getElementById("confirmDeleteCow");
+    const cancelDeleteCowBtn = document.getElementById("cancelDeleteCow");
+    const closeDeleteCowBtn = document.getElementById("closeDeleteCowModal");
     const realtime = window.EDTSPRealtime;
 
     // Tables and states
@@ -45,25 +47,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const cowEmpty = document.getElementById("cowEmpty");
     const activityEmpty = document.getElementById("activityEmpty");
     const feedback = document.getElementById("cowFeedback");
-    const calendarStatus = document.getElementById("calendarStatus");
-    const calendarConnectBtn = document.getElementById("calendarConnectBtn");
-    const calendarSyncBtn = document.getElementById("calendarSyncBtn");
-    const calendarImportRow = document.getElementById("calendarImportRow");
-    const calendarImportBtn = document.getElementById("calendarImportBtn");
-    const calendarImportStatus = document.getElementById(
-        "calendarImportStatus"
-    );
-
-    const calendarResult = new URLSearchParams(window.location.search).get(
-        "calendar"
-    );
-    const calendarReason = new URLSearchParams(window.location.search).get(
-        "calendarReason"
-    );
-
     let cows = [];
     let trainees = [];
+    let activities = [];
     let editingCow = null;
+    let editingActivity = null;
 
     function authHeaders(extra = {}) {
         return {
@@ -141,7 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         renderSummary(data.summary || {});
         renderCows(cows);
-        populateCowOptions();
+        renderActivityCowChoices(checkedValues("activityCows"));
 
         return cows;
     }
@@ -149,7 +137,9 @@ document.addEventListener("DOMContentLoaded", () => {
     async function loadActivities() {
         const data = await fetchJson(`${COWS_API_URL}/activities`);
 
-        renderActivities(data.activities || []);
+        activities = data.activities || [];
+
+        renderActivities(activities);
         renderActivitySummary(data.summary || {});
     }
 
@@ -274,17 +264,10 @@ document.addEventListener("DOMContentLoaded", () => {
         statusCell.appendChild(badge);
         row.appendChild(statusCell);
 
-        const actionCell = document.createElement("td");
-        const editButton = document.createElement("button");
-
-        editButton.type = "button";
-        editButton.className = "row-action";
-        editButton.textContent = "Edit";
-        editButton.setAttribute("aria-label", `Edit cow ${cow.cowId}`);
-        editButton.addEventListener("click", () => openEditCow(cow));
-
-        actionCell.appendChild(editButton);
-        row.appendChild(actionCell);
+        row.dataset.cowId = cow.id;
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute("aria-label", `Edit cow ${cow.cowId} (${cow.name})`);
 
         return row;
     }
@@ -304,6 +287,32 @@ document.addEventListener("DOMContentLoaded", () => {
         // Reapply the active search/filter so newly rendered rows respect it.
         filterCows();
     }
+
+    // The record itself is the trigger; the action column is gone.
+    function openCowById(cowId) {
+        const cow = cows.find(item => String(item.id) === String(cowId));
+
+        if (cow) openEditCow(cow);
+    }
+
+    cowTableBody.addEventListener("click", event => {
+        if (event.target.closest("a, button, input, select, textarea")) return;
+
+        const row = event.target.closest("tr[data-cow-id]");
+
+        if (row) openCowById(row.dataset.cowId);
+    });
+
+    cowTableBody.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+
+        const row = event.target.closest("tr[data-cow-id]");
+
+        if (!row) return;
+
+        event.preventDefault();
+        openCowById(row.dataset.cowId);
+    });
 
     // ---------- Activity table ----------
 
@@ -331,16 +340,6 @@ document.addEventListener("DOMContentLoaded", () => {
             row.appendChild(cell);
         });
 
-        const statusCell = document.createElement("td");
-        const badge = document.createElement("span");
-
-        badge.className =
-            `status-badge ${ACTIVITY_BADGES[activity.status] || "pending"}`;
-        badge.textContent = activity.status;
-
-        statusCell.appendChild(badge);
-        row.appendChild(statusCell);
-
         const calendarCell = document.createElement("td");
 
         if (activity.googleCalendarEventLink) {
@@ -358,6 +357,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         row.appendChild(calendarCell);
+
+        row.dataset.activityId = activity.id;
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute(
+            "aria-label",
+            `Edit ${activity.type} for ${activity.cowLabel}`
+        );
 
         return row;
     }
@@ -378,6 +385,34 @@ document.addEventListener("DOMContentLoaded", () => {
 
         filterActivities();
     }
+
+    // The activity row is the trigger; status is edited inside the dialog.
+    function openActivityById(activityId) {
+        const activity = activities.find(
+            item => String(item.id) === String(activityId)
+        );
+
+        if (activity) openEditActivity(activity);
+    }
+
+    activityTableBody.addEventListener("click", event => {
+        if (event.target.closest("a, button, input, select, textarea")) return;
+
+        const row = event.target.closest("tr[data-activity-id]");
+
+        if (row) openActivityById(row.dataset.activityId);
+    });
+
+    activityTableBody.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+
+        const row = event.target.closest("tr[data-activity-id]");
+
+        if (!row) return;
+
+        event.preventDefault();
+        openActivityById(row.dataset.activityId);
+    });
 
     // ---------- Selects ----------
 
@@ -438,41 +473,109 @@ document.addEventListener("DOMContentLoaded", () => {
             document.getElementById("cowTrainee"),
             "Unassigned"
         );
+    }
 
-        buildTraineeOptions(
-            document.getElementById("activityTrainee"),
-            trainees.length ? "Select trainee" : "No enrolled trainees"
+    function clearChoiceLabels(container, name) {
+        container
+            .querySelectorAll(`input[name="${name}"]`)
+            .forEach(input => input.closest("label").remove());
+    }
+
+    function appendChoice(container, { name, value, label, checked }) {
+        const wrapper = document.createElement("label");
+        const checkbox = document.createElement("input");
+
+        checkbox.type = "checkbox";
+        checkbox.name = name;
+        checkbox.value = value;
+        checkbox.checked = Boolean(checked);
+
+        wrapper.append(checkbox, ` ${label}`);
+        container.appendChild(wrapper);
+    }
+
+    function syncSelectAll(selectAll, container, name) {
+        if (!selectAll) return;
+
+        const inputs = Array.from(
+            container.querySelectorAll(`input[name="${name}"]`)
+        );
+
+        selectAll.disabled = !inputs.length;
+        selectAll.checked =
+            inputs.length > 0 && inputs.every(input => input.checked);
+    }
+
+    // One activity is written per ticked cow, so the same schedule can cover
+    // every animal without opening the dialog again.
+    function renderActivityCowChoices(selectedIds = []) {
+        const container = document.getElementById("activityCowSelection");
+
+        if (!container) return;
+
+        clearChoiceLabels(container, "activityCows");
+
+        const chosen = new Set(selectedIds.map(String));
+
+        cows.forEach(cow => {
+            appendChoice(container, {
+                name: "activityCows",
+                value: cow.id,
+                label: `${cow.name} (${cow.cowId})`,
+                checked: chosen.has(String(cow.id))
+            });
+        });
+
+        syncSelectAll(
+            document.getElementById("selectAllActivityCows"),
+            container,
+            "activityCows"
         );
     }
 
-    function populateCowOptions() {
-        const select = document.getElementById("activityCow");
+    function renderActivityTraineeChoices(selectedIds = [], extra = null) {
+        const container = document.getElementById("activityTraineeSelection");
 
-        if (!select) return;
+        if (!container) return;
 
-        const current = select.value;
+        clearChoiceLabels(container, "activityTrainees");
 
-        select.replaceChildren();
+        const chosen = new Set(selectedIds.map(String));
+        const listed = new Set();
 
-        const placeholder = document.createElement("option");
+        trainees.forEach(trainee => {
+            listed.add(String(trainee.userId));
 
-        placeholder.value = "";
-        placeholder.textContent = cows.length ? "Select cow" : "No cows registered";
-        select.appendChild(placeholder);
-
-        cows.forEach(cow => {
-            const option = document.createElement("option");
-
-            option.value = cow.id;
-            option.textContent = `${cow.name} (${cow.cowId})`;
-            select.appendChild(option);
+            appendChoice(container, {
+                name: "activityTrainees",
+                value: trainee.userId,
+                label: trainee.fullName,
+                checked: chosen.has(String(trainee.userId))
+            });
         });
 
-        if (current && Array.from(select.options).some(
-            option => option.value === current
-        )) {
-            select.value = current;
+        // An assignment can outlive a trainee's enrolment, so keep it visible
+        // while that activity is being edited.
+        if (extra && extra.id && !listed.has(String(extra.id))) {
+            appendChoice(container, {
+                name: "activityTrainees",
+                value: extra.id,
+                label: `${extra.name || "Assigned trainee"} (not currently enrolled)`,
+                checked: chosen.has(String(extra.id))
+            });
         }
+
+        syncSelectAll(
+            document.getElementById("selectAllActivityTrainees"),
+            container,
+            "activityTrainees"
+        );
+    }
+
+    function checkedValues(name) {
+        return Array.from(
+            document.querySelectorAll(`input[name="${name}"]:checked`)
+        ).map(input => input.value);
     }
 
     // ---------- Filters ----------
@@ -559,8 +662,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (refreshCowRecord) refreshCowRecord.hidden = true;
+        if (deleteCowBtn) deleteCowBtn.hidden = !cow;
 
         setFormError(cowFormError, "");
+        setFormError(deleteCowError, "");
         clearFieldErrors(cowForm);
     }
 
@@ -589,10 +694,211 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function closeCowModal() {
+        releaseDeleteCowPopup();
         closeModal(cowModal);
         editingCow = null;
 
         if (realtime) realtime.unwatch();
+    }
+
+    // The confirmation borrows the portal's focus trap while it is open so Tab
+    // reaches Confirm Delete instead of cycling the form behind it.
+    function releaseDeleteCowPopup() {
+        if (!deleteCowModal) return;
+
+        deleteCowModal.classList.remove("show");
+        deleteCowModal.removeAttribute("data-portal-modal");
+        cowModal.setAttribute("data-portal-modal", "");
+    }
+
+    function closeDeleteCowModal() {
+        const wasOpen =
+            deleteCowModal && deleteCowModal.classList.contains("show");
+
+        releaseDeleteCowPopup();
+
+        if (wasOpen && cowModal.classList.contains("show") && deleteCowBtn) {
+            deleteCowBtn.focus();
+        }
+    }
+
+    function openDeleteCowModal() {
+        if (!editingCow || !deleteCowModal) return;
+
+        if (deleteCowName) {
+            deleteCowName.textContent =
+                `${editingCow.name} (${editingCow.cowId})`;
+        }
+
+        setFormError(deleteCowError, "");
+
+        if (confirmDeleteCow) {
+            confirmDeleteCow.disabled = false;
+            confirmDeleteCow.textContent = "Confirm Delete";
+        }
+
+        deleteCowModal.classList.add("show");
+        cowModal.removeAttribute("data-portal-modal");
+        deleteCowModal.setAttribute("data-portal-modal", "");
+
+        if (cancelDeleteCowBtn) cancelDeleteCowBtn.focus();
+    }
+
+    async function confirmDeleteCowRecord() {
+        if (!editingCow) return;
+
+        const cow = editingCow;
+
+        setFormError(deleteCowError, "");
+
+        if (confirmDeleteCow) {
+            confirmDeleteCow.disabled = true;
+            confirmDeleteCow.textContent = "Deleting…";
+        }
+
+        try {
+            const response = await fetch(
+                `${COWS_API_URL}/${encodeURIComponent(cow.id)}`,
+                {
+                    method: "DELETE",
+                    headers: authHeaders({
+                        "Content-Type": "application/json"
+                    }),
+                    body: JSON.stringify({ version: cow.version })
+                }
+            );
+
+            if (response.status === 401) {
+                handleUnauthorized();
+                return;
+            }
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(
+                    data.message || "Unable to delete this cow record."
+                );
+            }
+
+            closeCowModal();
+            await loadCows();
+            await loadActivities();
+            setFeedback(data.message || "Cow record deleted.");
+
+        } catch (error) {
+            console.error("Delete cow error:", error);
+            setFormError(
+                deleteCowError,
+                error.message || "Unable to delete this cow record."
+            );
+
+        } finally {
+            if (confirmDeleteCow) {
+                confirmDeleteCow.disabled = false;
+                confirmDeleteCow.textContent = "Confirm Delete";
+            }
+        }
+    }
+
+    function setActivityModalMode(activity = null) {
+        editingActivity = activity;
+
+        const title = document.getElementById("activityModalTitle");
+        const subtitle = document.getElementById("activityModalSubtitle");
+        const submitButton = activityForm.querySelector('button[type="submit"]');
+
+        if (title) {
+            title.textContent = activity
+                ? "Edit maintenance activity"
+                : "Add maintenance activity";
+        }
+
+        if (subtitle) {
+            subtitle.textContent = activity
+                ? `Updating ${activity.type.toLowerCase()} for ${activity.cowLabel}.`
+                : "Create a feeding, medication, or drinking schedule.";
+        }
+
+        if (activityStatusField) activityStatusField.hidden = !activity;
+
+        // Editing writes back to a single record, so its fields stay single.
+        [
+            ["selectAllActivityCows", Boolean(activity)],
+            ["selectAllActivityTrainees", Boolean(activity)]
+        ].forEach(([id, hide]) => {
+            const selectAll = document.getElementById(id);
+
+            if (selectAll) selectAll.closest("label").hidden = hide;
+        });
+
+        if (submitButton) {
+            submitButton.textContent = activity
+                ? "Save changes"
+                : "Save activity";
+        }
+
+        setFormError(activityFormError, "");
+        clearFieldErrors(activityForm);
+    }
+
+    // The schedule is stored as an instant; the two inputs edit it in local
+    // time so an untouched value is sent back unchanged.
+    function dateKey(date) {
+        return [
+            date.getFullYear(),
+            String(date.getMonth() + 1).padStart(2, "0"),
+            String(date.getDate()).padStart(2, "0")
+        ].join("-");
+    }
+
+    function timeKey(date) {
+        return [
+            String(date.getHours()).padStart(2, "0"),
+            String(date.getMinutes()).padStart(2, "0")
+        ].join(":");
+    }
+
+    function openEditActivity(activity) {
+        setActivityModalMode(activity);
+
+        renderActivityCowChoices([activity.cowRecordId].filter(Boolean));
+        renderActivityTraineeChoices(
+            [activity.assignedTraineeId].filter(Boolean),
+            {
+                id: activity.assignedTraineeId,
+                name: activity.assignedTraineeName
+            }
+        );
+
+        document.getElementById("activityType").value = activity.type;
+        document.getElementById("activityDescription").value =
+            activity.description || "";
+
+        const statusSelect = document.getElementById("activityStatus");
+
+        if (statusSelect) {
+            statusSelect.value = activity.status || "Pending";
+        }
+
+        const dateInput = document.getElementById("activityDate");
+        const timeInput = document.getElementById("activityTime");
+        const scheduled = new Date(activity.scheduledFor);
+
+        if (Number.isNaN(scheduled.getTime())) {
+            window.EdtspDateField.setValue(dateInput, "");
+            timeInput.value = "";
+        } else {
+            window.EdtspDateField.setValue(dateInput, dateKey(scheduled));
+            timeInput.value = timeKey(scheduled);
+        }
+
+        openModal(activityModal);
+    }
+
+    function closeActivityModal() {
+        closeModal(activityModal);
+        editingActivity = null;
     }
 
     addCowBtn.addEventListener("click", () => {
@@ -603,25 +909,61 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     addActivityBtn.addEventListener("click", () => {
-        clearFieldErrors(activityForm);
-        setFormError(activityFormError, "");
-        populateCowOptions();
-        populateTraineeOptions();
+        activityForm.reset();
+        window.EdtspDateField.setValue(
+            document.getElementById("activityDate"),
+            ""
+        );
+        setActivityModalMode(null);
+        renderActivityCowChoices();
+        renderActivityTraineeChoices();
         openModal(activityModal);
     });
 
     closeCowBtn.addEventListener("click", closeCowModal);
     cancelCowBtn.addEventListener("click", closeCowModal);
 
-    closeActivityBtn.addEventListener("click", () => closeModal(activityModal));
-    cancelActivityBtn.addEventListener("click", () => closeModal(activityModal));
+    closeActivityBtn.addEventListener("click", closeActivityModal);
+    cancelActivityBtn.addEventListener("click", closeActivityModal);
 
     cowModal.addEventListener("click", event => {
         if (event.target === cowModal) closeCowModal();
     });
 
+    if (deleteCowBtn) {
+        deleteCowBtn.addEventListener("click", openDeleteCowModal);
+    }
+
+    if (cancelDeleteCowBtn) {
+        cancelDeleteCowBtn.addEventListener("click", closeDeleteCowModal);
+    }
+
+    if (closeDeleteCowBtn) {
+        closeDeleteCowBtn.addEventListener("click", closeDeleteCowModal);
+    }
+
+    if (confirmDeleteCow) {
+        confirmDeleteCow.addEventListener("click", confirmDeleteCowRecord);
+    }
+
+    if (deleteCowModal) {
+        deleteCowModal.addEventListener("click", event => {
+            if (event.target === deleteCowModal) closeDeleteCowModal();
+        });
+    }
+
+    // Escape dismisses the confirmation first; portal.js would otherwise close
+    // the edit dialog underneath it. This listener registers before portal.js.
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        if (!deleteCowModal || !deleteCowModal.classList.contains("show")) return;
+
+        event.stopImmediatePropagation();
+        closeDeleteCowModal();
+    });
+
     activityModal.addEventListener("click", event => {
-        if (event.target === activityModal) closeModal(activityModal);
+        if (event.target === activityModal) closeActivityModal();
     });
 
     // A 409 means another admin saved first. Reload and reopen this cow with
@@ -684,19 +1026,56 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // Prefill the activity trainee from the chosen cow's assignment.
-    document.getElementById("activityCow").addEventListener("change", event => {
-        const cow = cows.find(item => item.id === event.target.value);
-        const traineeSelect = document.getElementById("activityTrainee");
+    const activityCowSelection = document.getElementById(
+        "activityCowSelection"
+    );
+    const activityTraineeSelection = document.getElementById(
+        "activityTraineeSelection"
+    );
 
-        if (cow && cow.assignedTraineeId) {
-            ensureTraineeOption(
-                traineeSelect,
-                cow.assignedTraineeId,
-                cow.assignedTraineeName
+    // The two "Select all" boxes tick their whole list at once.
+    [
+        ["selectAllActivityCows", "activityCows"],
+        ["selectAllActivityTrainees", "activityTrainees"]
+    ].forEach(([selectAllId, name]) => {
+        const selectAll = document.getElementById(selectAllId);
+
+        if (!selectAll) return;
+
+        selectAll.addEventListener("change", event => {
+            document.querySelectorAll(`input[name="${name}"]`).forEach(input => {
+                input.checked = event.target.checked;
+            });
+        });
+    });
+
+    [
+        [activityCowSelection, "activityCows", "selectAllActivityCows"],
+        [
+            activityTraineeSelection,
+            "activityTrainees",
+            "selectAllActivityTrainees"
+        ]
+    ].forEach(([container, name, selectAllId]) => {
+        if (!container) return;
+
+        container.addEventListener("change", event => {
+            if (event.target.name !== name) return;
+
+            syncSelectAll(
+                document.getElementById(selectAllId),
+                container,
+                name
             );
-            traineeSelect.value = cow.assignedTraineeId;
-        }
+
+            if (!editingActivity || !event.target.checked) return;
+
+            container
+                .querySelectorAll(`input[name="${name}"]`)
+                .forEach(input => {
+                    if (input !== event.target) input.checked = false;
+                });
+        });
     });
 
     // ---------- Save cow ----------
@@ -849,25 +1228,33 @@ document.addEventListener("DOMContentLoaded", () => {
         event.preventDefault();
         setFormError(activityFormError, "");
 
-        const cowSelect = document.getElementById("activityCow");
+        const cowChoices = document.getElementById("activityCowSelection");
+        const traineeChoices = document.getElementById(
+            "activityTraineeSelection"
+        );
         const typeSelect = document.getElementById("activityType");
         const dateInput = document.getElementById("activityDate");
         const timeInput = document.getElementById("activityTime");
-        const traineeSelect = document.getElementById("activityTrainee");
         const descriptionInput = document.getElementById("activityDescription");
 
         [
-            cowSelect,
+            cowChoices,
             typeSelect,
             dateInput,
             timeInput,
-            traineeSelect,
+            traineeChoices,
             descriptionInput
         ].forEach(field => setFieldError(field, ""));
 
-        if (!cowSelect.value) {
-            setFieldError(cowSelect, "Select a cow.");
-            cowSelect.focus();
+        const selectedCowIds = checkedValues("activityCows");
+
+        if (!selectedCowIds.length) {
+            setFieldError(cowChoices, "Select at least one cow.");
+            return;
+        }
+
+        if (editingActivity && selectedCowIds.length > 1) {
+            setFieldError(cowChoices, "An activity belongs to one cow.");
             return;
         }
 
@@ -898,18 +1285,24 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        if (!traineeSelect.value) {
-            setFieldError(traineeSelect, "Assign a trainee.");
-            traineeSelect.focus();
+        const selectedTraineeIds = checkedValues("activityTrainees");
+
+        if (editingActivity && selectedTraineeIds.length > 1) {
+            setFieldError(
+                traineeChoices,
+                "An activity belongs to one trainee."
+            );
             return;
         }
 
-        if (!isAssignableTrainee(traineeSelect.value)) {
+        if (
+            !editingActivity &&
+            selectedTraineeIds.some(id => !isAssignableTrainee(id))
+        ) {
             setFieldError(
-                traineeSelect,
+                traineeChoices,
                 "Only trainees enrolled in an active program can be assigned."
             );
-            traineeSelect.focus();
             return;
         }
 
@@ -927,18 +1320,43 @@ document.addEventListener("DOMContentLoaded", () => {
             submitButton.textContent = "Saving…";
         }
 
+        const statusSelect = document.getElementById("activityStatus");
+        const payload = {
+            type: typeSelect.value,
+            description: descriptionInput.value.trim(),
+            scheduledFor: scheduledFor.toISOString()
+        };
+
+        if (editingActivity) {
+            payload.cowId = selectedCowIds[0];
+            payload.assignedTrainee = selectedTraineeIds[0] || null;
+            payload.version = editingActivity.version;
+            payload.status = statusSelect
+                ? statusSelect.value
+                : editingActivity.status;
+        } else {
+            payload.cowIds = selectedCowIds;
+
+            if (selectedTraineeIds.length) {
+                payload.assignedTraineeIds = selectedTraineeIds;
+            }
+        }
+
         try {
-            const response = await fetch(`${COWS_API_URL}/activities`, {
-                method: "POST",
-                headers: authHeaders({ "Content-Type": "application/json" }),
-                body: JSON.stringify({
-                    cowId: cowSelect.value,
-                    type: typeSelect.value,
-                    description: descriptionInput.value.trim(),
-                    scheduledFor: scheduledFor.toISOString(),
-                    assignedTrainee: traineeSelect.value || null
-                })
-            });
+            const response = await fetch(
+                editingActivity
+                    ? `${COWS_API_URL}/activities/${encodeURIComponent(
+                          editingActivity.id
+                      )}`
+                    : `${COWS_API_URL}/activities`,
+                {
+                    method: editingActivity ? "PUT" : "POST",
+                    headers: authHeaders({
+                        "Content-Type": "application/json"
+                    }),
+                    body: JSON.stringify(payload)
+                }
+            );
 
             if (response.status === 401) {
                 handleUnauthorized();
@@ -955,14 +1373,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
             activityForm.reset();
             window.EdtspDateField.setValue(dateInput, "");
-            closeModal(activityModal);
+            closeActivityModal();
             await loadActivities();
 
             if (data.calendarWarning) {
                 setFeedback(data.calendarWarning, true);
             } else if (data.calendarSynced) {
                 setFeedback(
-                    "Maintenance activity saved and added to Google Calendar."
+                    data.count > 1
+                        ? `${data.message} Each one was added to Google Calendar.`
+                        : "Maintenance activity saved and added to Google Calendar."
                 );
             } else {
                 setFeedback(data.message || "Maintenance activity saved.");
@@ -983,224 +1403,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // ---------- Google Calendar ----------
-
-    async function loadCalendarStatus() {
-        if (!calendarStatus) return;
-
-        calendarStatus.classList.remove("is-error");
-        calendarStatus.textContent = "Checking Google Calendar connection…";
-
-        if (calendarConnectBtn) calendarConnectBtn.hidden = true;
-        if (calendarImportRow) calendarImportRow.hidden = true;
-
-        try {
-            const data = await fetchJson(`${CALENDAR_API_URL}/status`);
-
-            if (!data.configured) {
-                calendarStatus.textContent =
-                    "Google Calendar is not configured on the server.";
-                calendarStatus.classList.add("is-error");
-                return;
-            }
-
-            if (data.enabled === false) {
-                calendarStatus.textContent =
-                    "Google Calendar is turned off in System settings. Turn it on to add maintenance activities.";
-                return;
-            }
-
-            if (data.needsReconnect) {
-                calendarStatus.textContent =
-                    "The saved Google Calendar connection is no longer valid. Reconnect to resume adding maintenance activities.";
-                calendarStatus.classList.add("is-error");
-            } else if (data.connected) {
-                calendarStatus.textContent = data.accountEmail
-                    ? `Connected as ${data.accountEmail}. New maintenance activities are added automatically.`
-                    : "Connected. New maintenance activities are added automatically.";
-            } else if (data.accountEmail && data.authorized === false) {
-                calendarStatus.textContent =
-                    `Signed in as ${data.accountEmail}, but Calendar access was not granted. Reconnect and approve the request.`;
-                calendarStatus.classList.add("is-error");
-            } else {
-                calendarStatus.textContent =
-                    "Not connected. Connect a Google account to add maintenance activities to its calendar.";
-            }
-
-            if (calendarConnectBtn) {
-                calendarConnectBtn.hidden = false;
-                calendarConnectBtn.textContent = data.accountEmail
-                    ? "Reconnect Google Calendar"
-                    : "Connect Google Calendar";
-            }
-
-            if (calendarSyncBtn) {
-                calendarSyncBtn.hidden = !data.connected;
-            }
-
-            if (calendarImportRow) {
-                calendarImportRow.hidden = !data.connected;
-            }
-        } catch (error) {
-            if (error.unauthorized) {
-                handleUnauthorized();
-                return;
-            }
-
-            console.error("Google Calendar status error:", error);
-            calendarStatus.textContent =
-                "Google Calendar status is unavailable right now.";
-            calendarStatus.classList.add("is-error");
-        }
-    }
-
-    if (calendarConnectBtn) {
-        calendarConnectBtn.addEventListener("click", async () => {
-            const originalLabel = calendarConnectBtn.textContent;
-
-            calendarConnectBtn.disabled = true;
-            calendarConnectBtn.textContent = "Opening Google…";
-
-            try {
-                const returnTo = window.location.href.split("#")[0];
-                const data = await fetchJson(
-                    `${CALENDAR_API_URL}/connect?returnTo=${encodeURIComponent(returnTo)}`
-                );
-
-                if (!data.authUrl) {
-                    throw new Error(
-                        "Google Calendar authorization could not be started."
-                    );
-                }
-
-                window.location.href = data.authUrl;
-            } catch (error) {
-                if (error.unauthorized) {
-                    handleUnauthorized();
-                    return;
-                }
-
-                console.error("Google Calendar connect error:", error);
-                setFeedback(
-                    error.message ||
-                        "Unable to start the Google Calendar connection.",
-                    true
-                );
-                calendarConnectBtn.disabled = false;
-                calendarConnectBtn.textContent = originalLabel;
-            }
-        });
-    }
-
-    if (calendarImportBtn && calendarImportStatus) {
-        calendarImportBtn.addEventListener("click", async () => {
-            const originalLabel = calendarImportBtn.textContent;
-
-            calendarImportBtn.disabled = true;
-            calendarImportBtn.textContent = "Importing…";
-
-            try {
-                const response = await fetch(`${CALENDAR_API_URL}/import`, {
-                    method: "POST",
-                    headers: authHeaders({
-                        "Content-Type": "application/json"
-                    }),
-                    body: JSON.stringify({ status: calendarImportStatus.value })
-                });
-
-                if (response.status === 401) {
-                    handleUnauthorized();
-                    return;
-                }
-
-                const data = await response.json();
-
-                if (!response.ok || !data.success) {
-                    throw new Error(
-                        data.message ||
-                            "Unable to import Google Calendar events."
-                    );
-                }
-
-                await loadActivities();
-                setFeedback(data.message);
-            } catch (error) {
-                console.error("Google Calendar import error:", error);
-                setFeedback(
-                    error.message ||
-                        "Unable to import Google Calendar events.",
-                    true
-                );
-            } finally {
-                calendarImportBtn.disabled = false;
-                calendarImportBtn.textContent = originalLabel;
-            }
-        });
-    }
-
-    if (calendarSyncBtn) {
-        calendarSyncBtn.addEventListener("click", async () => {
-            const originalLabel = calendarSyncBtn.textContent;
-
-            calendarSyncBtn.disabled = true;
-            calendarSyncBtn.textContent = "Syncing…";
-
-            try {
-                const response = await fetch(`${CALENDAR_API_URL}/sync`, {
-                    method: "POST",
-                    headers: authHeaders()
-                });
-
-                if (response.status === 401) {
-                    handleUnauthorized();
-                    return;
-                }
-
-                const data = await response.json();
-
-                if (!response.ok || !data.success) {
-                    throw new Error(
-                        data.message ||
-                            "Unable to sync activities to Google Calendar."
-                    );
-                }
-
-                await loadActivities();
-                setFeedback(
-                    data.message || "Activities synced to Google Calendar."
-                );
-            } catch (error) {
-                console.error("Google Calendar sync error:", error);
-                setFeedback(
-                    error.message ||
-                        "Unable to sync activities to Google Calendar.",
-                    true
-                );
-            } finally {
-                calendarSyncBtn.disabled = false;
-                calendarSyncBtn.textContent = originalLabel;
-            }
-        });
-    }
-
     // ---------- Boot ----------
 
-    loadCalendarStatus();
-
-    loadMaintenance().finally(() => {
-        if (calendarResult === "connected") {
-            setFeedback(
-                "Google Calendar connected. New maintenance activities will be added automatically."
-            );
-        } else if (calendarResult === "error") {
-            setFeedback(
-                calendarReason || "Google Calendar could not be connected.",
-                true
-            );
-        }
-
-        if (calendarResult) {
-            window.history.replaceState({}, "", window.location.pathname);
-        }
-    });
+    loadMaintenance();
 });

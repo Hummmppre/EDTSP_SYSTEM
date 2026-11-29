@@ -239,6 +239,8 @@ applicationSchema.index(
     }
 );
 
+require("../lib/versioning").exposeVersionAsJson(applicationSchema);
+
 const TrainingApplication = mongoose.model(
     "TrainingApplication",
     applicationSchema

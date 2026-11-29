@@ -333,7 +333,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             deleteButton.disabled = true;
             try {
-                await api(`/admin/programs/${program._id}`, { method: "DELETE" });
+                await api(`/admin/programs/${program._id}`, { method: "DELETE", body: JSON.stringify({ version: program.version }) });
                 state.programs = state.programs.filter(item => item._id !== program._id);
                 render();
             } catch (error) {
@@ -857,6 +857,7 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.saveBatch.addEventListener("click", saveBatch);
     elements.deleteBatch.addEventListener("click", async () => {
         const id = state.editingBatchId;
+        const version = state.editingBatchVersion;
         if (!id || !(await window.EDTSP.confirmDestructive({
             title: "Delete batch?",
             message: `“${elements.batchLabel.value}” will be permanently deleted. Only unused batches can be deleted.`,
@@ -866,7 +867,7 @@ document.addEventListener("DOMContentLoaded", () => {
         elements.deleteBatch.disabled = true;
         elements.saveBatch.disabled = true;
         try {
-            await api(`/admin/batches/${id}`, { method: "DELETE" });
+            await api(`/admin/batches/${id}`, { method: "DELETE", body: JSON.stringify({ version }) });
             if (state.editingBatchId === id) closeBatchModal();
             state.programs.forEach(program => {
                 program.batches = program.batches.filter(batch => batch._id !== id);

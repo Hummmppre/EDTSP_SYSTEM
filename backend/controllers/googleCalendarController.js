@@ -11,10 +11,13 @@ const {
 } = require("../lib/googleCalendar");
 const { getSheetsStatus } = require("../lib/googleSheets");
 const User = require("../models/User");
+const { requireVersion, sendVersionConflict } = require('../lib/settingsVersion');
+const { currentVersionOf } = require('../lib/versioning');
 const { readConnection } = require("../lib/googleConnection");
 const { validateIntegration } = require("../lib/integrations");
 const {
-    resolveForValidation
+    resolveForValidation,
+    encryptionConfigured
 } = require("../lib/integrationCredentials");
 const {
     upsertValidationStatus,
@@ -129,11 +132,12 @@ const getStatus = async (req, res) => {
         return res.status(200).json({
             success: true,
             ...calendar,
+            encryptionConfigured: encryptionConfigured(),
             calendar,
             sheets
         });
     } catch (error) {
-        console.error("Google integration status error:", error);
+        console.error('Google integration status failed.');
 
         return res.status(500).json({
             success: false,
@@ -144,6 +148,19 @@ const getStatus = async (req, res) => {
 
 const getConnectUrl = async (req, res) => {
     try {
+        const version = requireVersion(req.query, res);
+        if (version === null) return;
+        const currentVersion = currentVersionOf((await readConnection()).credential);
+        if (currentVersion !== version) return sendVersionConflict(res, { currentVersion });
+        if (!encryptionConfigured()) {
+            return res.status(503).json({
+                success: false,
+                code: "encryption_not_configured",
+                message:
+                    "Google account connections are disabled until the server has a 32-byte INTEGRATION_ENCRYPTION_KEY."
+            });
+        }
+
         if (!(await isConfigured())) {
             return res.status(503).json({
                 success: false,
@@ -154,7 +171,7 @@ const getConnectUrl = async (req, res) => {
 
         const returnTo = safeReturnTo(req.query.returnTo) || "";
         const state = signState({
-            adminId: req.user.id,
+            adminId: req.user.id, version,
             returnTo
         });
 
@@ -163,7 +180,7 @@ const getConnectUrl = async (req, res) => {
             authUrl: await buildAuthUrl(state)
         });
     } catch (error) {
-        console.error("Google connect error:", error);
+        console.error('Google connect failed.');
 
         return res.status(500).json({
             success: false,
@@ -194,7 +211,7 @@ async function validateGoogleCardsAfterConnect(adminId, ip) {
             ? connection.credential.scopes
             : [];
     } catch (error) {
-        console.warn(`[google] Post-connect validation could not read the token: ${error.message}`);
+        console.warn('[google] Post-connect validation could not read the token.');
     }
 
     const cards = ["google-calendar", "google-sheets"];
@@ -233,7 +250,7 @@ async function validateGoogleCardsAfterConnect(adminId, ip) {
                     });
                 }
             } catch (error) {
-                console.warn(`[google] Post-connect ${card} validation failed: ${error.message}`);
+                console.warn(`[google] Post-connect ${card} validation failed.`);
             }
         })
     );
@@ -279,12 +296,14 @@ const handleCallback = async (req, res) => {
     }
 
     try {
-        await exchangeCode(code);
+        await exchangeCode(code, payload.version);
         await validateGoogleCardsAfterConnect(payload.adminId, req.ip);
 
         return finishAuthorization(res, returnTo, true, "");
     } catch (exchangeError) {
-        console.error("Google callback error:", exchangeError);
+        if (exchangeError.code === 'VERSION_CONFLICT') return finishAuthorization(res, returnTo, false, 'Google connection changed. Refresh and reconnect.');
+        if (exchangeError.code === 'encryption_not_configured') return finishAuthorization(res, returnTo, false, 'Server encryption is not configured, so the Google account could not be saved.');
+        console.error('Google callback failed.');
 
         return finishAuthorization(
             res,
@@ -297,7 +316,18 @@ const handleCallback = async (req, res) => {
 
 const disconnectCalendar = async (req, res) => {
     try {
-        const result = await disconnect();
+        const version = requireVersion(req.body, res);
+        if (version === null) return;
+        if (!encryptionConfigured()) {
+            return res.status(503).json({
+                success: false,
+                code: "encryption_not_configured",
+                message:
+                    "Google account connections are disabled until the server has a 32-byte INTEGRATION_ENCRYPTION_KEY."
+            });
+        }
+
+        const result = await disconnect(version);
 
         return res.status(200).json({
             success: true,
@@ -309,6 +339,7 @@ const disconnectCalendar = async (req, res) => {
             ...result
         });
     } catch (error) {
+        if (error.code === 'VERSION_CONFLICT') return sendVersionConflict(res, { currentVersion: error.currentVersion });
         if (error.code === "env_locked") {
             return res.status(409).json({
                 success: false,
@@ -316,7 +347,7 @@ const disconnectCalendar = async (req, res) => {
             });
         }
 
-        console.error("Google disconnect error:", error);
+        console.error('Google disconnect failed.');
 
         return res.status(500).json({
             success: false,

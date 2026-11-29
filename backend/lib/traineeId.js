@@ -14,21 +14,21 @@ const formatTraineeId = (year, seq) =>
     `EDT-${year}-${String(seq).padStart(3, "0")}`;
 
 // $inc is atomic, so simultaneous signups receive different sequence numbers.
-async function nextTraineeId(attempt = 0) {
+async function nextTraineeId(attempt = 0, session = null) {
     const year = currentYear();
 
     try {
         const counter = await Counter.findOneAndUpdate(
             { _id: counterKey(year) },
             { $inc: { seq: 1 } },
-            { upsert: true, new: true }
+            { upsert: true, new: true, session }
         );
 
         return formatTraineeId(year, counter.seq);
 
     } catch (error) {
         // Two first-ever upserts can race; the loser retries against the doc.
-        if (error && error.code === 11000 && attempt < 3) {
+        if (!session && error && error.code === 11000 && attempt < 3) {
             return nextTraineeId(attempt + 1);
         }
 

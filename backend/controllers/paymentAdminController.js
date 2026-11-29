@@ -561,9 +561,18 @@ const deletePayment = async (req, res) => {
             });
         }
 
-        const payment = await Payment.findByIdAndDelete(req.params.paymentId);
+        const expected = readExpectedVersion(req.body);
+        if (expected.invalid) {
+            return res.status(400).json({ success: false, message: "A valid payment version is required." });
+        }
+
+        const payment = await Payment.findOneAndDelete({
+            _id: req.params.paymentId, ...versionFilter(expected.value)
+        });
 
         if (!payment) {
+            const current = await Payment.findById(req.params.paymentId).select("__v").lean();
+            if (current) return sendVersionConflict(res, { currentVersion: currentVersionOf(current) });
             return res.status(404).json({
                 success: false,
                 message: "Payment not found."

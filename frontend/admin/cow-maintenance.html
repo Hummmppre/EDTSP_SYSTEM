@@ -333,73 +333,6 @@
             </div>
           </section>
 
-          <section class="panel" aria-labelledby="calendar-title">
-            <header class="panel__head">
-              <h2 id="calendar-title">Google Calendar</h2>
-              <button
-                class="btn btn--primary btn--sm"
-                id="calendarConnectBtn"
-                type="button"
-                hidden
-              >
-                Connect Google Calendar
-              </button>
-            </header>
-
-            <p class="state state--inline" id="calendarStatus" role="status">
-              Checking Google Calendar connection…
-            </p>
-
-            <button
-              class="btn btn--ghost btn--sm"
-              id="calendarSyncBtn"
-              type="button"
-              style="margin-top: 12px"
-              hidden
-            >
-              Sync existing activities
-            </button>
-
-            <div id="calendarImportRow" hidden style="margin-top: 12px">
-              <div
-                style="
-                  display: flex;
-                  flex-wrap: wrap;
-                  align-items: center;
-                  gap: 8px;
-                "
-              >
-                <label
-                  class="field__label"
-                  for="calendarImportStatus"
-                  style="margin: 0"
-                >
-                  Import as
-                </label>
-                <div class="select">
-                  <select id="calendarImportStatus">
-                    <option value="Pending">Pending</option>
-                    <option value="Completed">Completed</option>
-                  </select>
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </div>
-                <button
-                  class="btn btn--ghost btn--sm"
-                  id="calendarImportBtn"
-                  type="button"
-                >
-                  Import upcoming events
-                </button>
-              </div>
-              <p class="field__hint" style="margin: 8px 0 0">
-                Only upcoming events created by EDTSP with a matching cow are
-                imported.
-              </p>
-            </div>
-          </section>
-
           <section class="panel" aria-labelledby="cow-records-title">
             <header class="panel__head">
               <h2 id="cow-records-title">Cow records</h2>
@@ -460,7 +393,6 @@
                     <th scope="col">Age</th>
                     <th scope="col">Assigned trainee</th>
                     <th scope="col">Health status</th>
-                    <th scope="col">Action</th>
                   </tr>
                 </thead>
 
@@ -550,7 +482,6 @@
                     <th scope="col">Description</th>
                     <th scope="col">Schedule</th>
                     <th scope="col">Assigned trainee</th>
-                    <th scope="col">Status</th>
                     <th scope="col">Calendar</th>
                   </tr>
                 </thead>
@@ -663,6 +594,14 @@
           ></p>
 
           <div class="modal-actions">
+            <button
+              type="button"
+              class="btn btn--danger modal-actions__start"
+              id="deleteCowBtn"
+              hidden
+            >
+              Delete cow
+            </button>
             <button type="button" class="btn btn--ghost" id="cancelCow">
               Cancel
             </button>
@@ -680,6 +619,53 @@
       </div>
     </div>
 
+    <!-- Delete cow -->
+    <div
+      class="admin-modal"
+      id="deleteCowModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deleteCowTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="deleteCowTitle">Delete cow record?</h2>
+            <p>This action cannot be undone.</p>
+          </div>
+          <button
+            class="modal-close"
+            id="closeDeleteCowModal"
+            type="button"
+            aria-label="Cancel deletion"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-form">
+          <p class="field__hint">
+            <strong id="deleteCowName">This cow</strong> will be permanently
+            deleted from the system, along with every maintenance activity
+            scheduled for it.
+          </p>
+
+          <p class="field__error" id="deleteCowError" role="alert" hidden></p>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn--ghost" id="cancelDeleteCow" type="button">
+            Cancel
+          </button>
+          <button class="btn btn--danger" id="confirmDeleteCow" type="button">
+            Confirm Delete
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Add activity -->
     <div
       class="admin-modal"
@@ -693,7 +679,9 @@
         <div class="modal-heading">
           <div>
             <h2 id="activityModalTitle">Add maintenance activity</h2>
-            <p>Create a feeding, medication, or drinking schedule.</p>
+            <p id="activityModalSubtitle">
+              Create a feeding, medication, or drinking schedule.
+            </p>
           </div>
           <button
             type="button"
@@ -710,10 +698,23 @@
         <form class="modal-form" id="activityForm" novalidate>
           <div class="form-grid">
             <div class="field field--full">
-              <label for="activityCow">Cow</label>
-              <select id="activityCow" required>
-                <option value="">Select cow</option>
-              </select>
+              <label id="activityCowLabel">Cow</label>
+
+              <div
+                class="trainee-selection"
+                id="activityCowSelection"
+                role="group"
+                aria-labelledby="activityCowLabel"
+              >
+                <label>
+                  <input type="checkbox" id="selectAllActivityCows" />
+                  Select all cows
+                </label>
+              </div>
+
+              <p class="field__hint">
+                One activity is scheduled for each selected cow.
+              </p>
             </div>
 
             <div class="field">
@@ -737,14 +738,25 @@
               <input type="time" id="activityTime" required />
             </div>
 
-            <div class="field">
-              <label for="activityTrainee">Assigned trainee</label>
-              <select id="activityTrainee" required>
-                <option value="">Select trainee</option>
-              </select>
+            <div class="field field--full">
+              <label id="activityTraineeLabel">Assigned trainee</label>
+
+              <div
+                class="trainee-selection"
+                id="activityTraineeSelection"
+                role="group"
+                aria-labelledby="activityTraineeLabel"
+              >
+                <label>
+                  <input type="checkbox" id="selectAllActivityTrainees" />
+                  Select all trainees
+                </label>
+              </div>
+
               <p class="field__hint">
                 Only trainees enrolled in an active training program can be
-                assigned.
+                assigned. Leave every box clear to keep each selected cow's own
+                trainee.
               </p>
             </div>
 
@@ -756,6 +768,18 @@
                 required
                 placeholder="Enter activity details"
               ></textarea>
+            </div>
+
+            <div class="field field--full" id="activityStatusField" hidden>
+              <label for="activityStatus">Status</label>
+              <select id="activityStatus">
+                <option value="Pending">Pending</option>
+                <option value="Completed">Completed</option>
+              </select>
+              <p class="field__hint">
+                Marking an activity completed ticks it off on the trainee's
+                daily schedule.
+              </p>
             </div>
           </div>
 

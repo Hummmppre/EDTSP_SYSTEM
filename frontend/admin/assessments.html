@@ -7,10 +7,12 @@
     <title>Assessment Management | EDTSP</title>
 
     <link rel="stylesheet" href="../css/portal.css" />
+    <link rel="stylesheet" href="../css/admin-assessments.css" />
     <script src="../js/admin.js" defer></script>
     <script src="http://localhost:5000/socket.io/socket.io.js" defer></script>
     <script src="../js/realtime.js" defer></script>
     <script src="../js/notifications.js" defer></script>
+    <script src="../js/assessment-assignments.js" defer></script>
     <script src="../js/admin-assessments.js" defer></script>
     <script src="../js/google-sheets-export.js" defer></script>
     <script src="../js/portal.js" defer></script>
@@ -293,7 +295,7 @@
         </header>
 
         <main class="page">
-          <header class="page__head">
+          <header class="page__head" id="assessmentPageHeading">
             <div>
               <h1>Assessment management</h1>
               <p class="page__deck">
@@ -303,9 +305,9 @@
             </div>
           </header>
 
-          <section class="ledger" aria-label="Assessment summary">
+          <section class="ledger" id="assessmentSummary" aria-label="Assessment summary">
             <div class="ledger__cell">
-              <span class="ledger__label">Total assessments</span>
+              <span class="ledger__label">Total trainee records</span>
               <strong class="ledger__value" id="totalAssessments">0</strong>
               <span class="ledger__note">Assigned to date</span>
             </div>
@@ -329,9 +331,9 @@
             </div>
           </section>
 
-          <section class="panel" aria-labelledby="assessment-records-title">
-            <header class="panel__head">
-              <h2 id="assessment-records-title">Assessment records</h2>
+          <section class="panel" id="assessmentPanel" aria-labelledby="assessment-records-title">
+            <header class="panel__head" id="assessmentOverviewHeader">
+              <h2 id="assessment-records-title" tabindex="-1">Assessment assignments</h2>
               <button
                 class="btn btn--primary btn--sm"
                 id="createAssessmentBtn"
@@ -343,6 +345,89 @@
                 Create assessment
               </button>
             </header>
+
+            <header class="panel__head" id="assessmentDetailHeader" hidden>
+              <div class="assessment-detail-main">
+                <button class="btn btn--primary btn--sm" id="backToAssessments" type="button">
+                  <span aria-hidden="true">←</span> Back to assessments
+                </button>
+                <div>
+                  <h2 id="assessmentDetailTitle" tabindex="-1">Assessment records</h2>
+
+                  <p id="assessmentDetailMeta" class="assessment-meta"></p>
+                </div>
+                <section id="assessmentInstructions" aria-labelledby="assessmentInstructionsTitle" hidden>
+                  <h3 id="assessmentInstructionsTitle">Instructions</h3>
+                  <p id="assessmentInstructionsText"></p>
+                </section>
+              </div>
+              <div class="assessment-detail-side">
+                <div class="assessment-detail-actions">
+                  <button class="btn btn--ghost btn--sm" id="editAssessmentBtn" type="button" aria-controls="editAssessmentForm" aria-expanded="false" hidden>Edit assessment</button>
+                  <button class="btn btn--danger btn--sm" id="deleteAssignmentBtn" type="button" hidden>Delete assessment</button>
+                </div>
+                <section class="assessment-attachments" id="assessmentAttachments" aria-labelledby="assessmentAttachmentsTitle" hidden>
+                  <h3 id="assessmentAttachmentsTitle">Attached Files</h3>
+                  <div class="assessment-attachments__list" role="region" aria-label="Assessment files" tabindex="0">
+                    <button class="assessment-brief" id="viewAssessmentBrief" type="button">
+                      <span class="assessment-brief__cover" aria-hidden="true">
+                        <span id="assessmentBriefKind">File</span>
+                        <img id="assessmentBriefPreview" alt="" hidden />
+                      </span>
+                      <span class="assessment-brief__name" id="assessmentBriefName"></span>
+                    </button>
+                    <div id="assessmentAdditionalAttachments" class="assessment-additional-attachments"></div>
+                  </div>
+                </section>
+              </div>
+              <p class="field__error" id="deleteAssignmentError" role="alert" hidden></p>
+              <p class="assessment-meta" id="assessmentEditNotice" hidden>Shared editing and deletion are unavailable for this legacy group. Delete its trainee records individually.</p>
+            </header>
+
+            <dialog class="assessment-edit-dialog" id="editAssessmentDialog" aria-labelledby="editAssessmentTitle">
+            <form class="modal-form assessment-edit-form" id="editAssessmentForm">
+              <h3 id="editAssessmentTitle">Edit assessment</h3>
+              <p class="assessment-meta" id="assessmentEditScope"></p>
+              <div class="form-grid">
+                <div class="field field--full">
+                  <label for="editAssessmentName">Assessment title</label>
+                  <input id="editAssessmentName" type="text" required />
+                </div>
+
+                <div class="field">
+                  <label for="editAssessmentType">Assessment type</label>
+                  <select id="editAssessmentType" required></select>
+                </div>
+                <div class="field">
+                  <label for="editAssessmentDueDate">Due date</label>
+                  <input id="editAssessmentDueDate" type="date" />
+                  <p class="field__hint">Leave blank for no due date.</p>
+                </div>
+                <div class="field field--full">
+                  <label for="editAssessmentInstructions">Instructions (optional)</label>
+                  <textarea id="editAssessmentInstructions" rows="3"></textarea>
+                </div>
+                <section class="field field--full" aria-labelledby="editAssessmentFilesTitle">
+                  <h4 id="editAssessmentFilesTitle">Attached files</h4>
+                  <p class="field__hint">Confirmed removals take effect immediately. Cancel closes the editor without saving other changes; it does not restore removed files.</p>
+                  <p class="field__hint" id="editAssessmentNoFiles">No files attached.</p>
+                  <ul class="assessment-edit-files" id="editAssessmentFiles"></ul>
+                  <p class="field__hint" id="editAssessmentFileStatus" role="status"></p>
+                </section>
+                <div class="field field--full">
+                  <label for="editAssessmentAttachment">Add another file (optional)</label>
+                  <input id="editAssessmentAttachment" name="attachment" type="file" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="editAssessmentAttachmentHint" />
+                  <p class="field__hint" id="editAssessmentAttachmentHint">Choose one PDF, JPG, or PNG up to 10 MB. The new file is uploaded when you save changes.</p>
+                </div>
+              </div>
+              <p id="assessmentEditError" role="alert" hidden></p>
+              <div class="modal-actions">
+                <button class="btn btn--ghost" id="cancelAssessmentEdit" type="button">Cancel</button>
+                <button class="btn btn--primary" id="saveAssessmentEdit" type="submit">Save changes</button>
+              </div>
+            </form>
+            </dialog>
+            <p class="state state--inline" id="assessmentEditStatus" role="status" hidden></p>
 
             <div class="toolbar">
               <label class="search">
@@ -377,6 +462,8 @@
               <button
                 class="btn btn--ghost"
                 type="button"
+                id="assessmentExport"
+                title="Export all assessment records"
                 data-google-sheets-export="assessments"
               >
                 Export to Google Sheets
@@ -395,12 +482,12 @@
               tabindex="0"
               role="region"
               aria-label="Assessment records table"
+              id="assessmentRecordsTable"
+              hidden
             >
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Assessment</th>
-                    <th scope="col">Subject</th>
                     <th scope="col">Trainee</th>
                     <th scope="col" class="num">Score</th>
                     <th scope="col">Date</th>
@@ -411,7 +498,7 @@
 
                 <tbody id="assessmentTableBody">
                   <tr>
-                    <td colspan="7" class="text-center">
+                    <td colspan="5" class="text-center">
                       Loading assessment records...
                     </td>
                   </tr>
@@ -419,8 +506,9 @@
               </table>
             </div>
 
-            <p class="state state--inline" id="assessmentEmpty" hidden>
-              No assessments match this search and status.
+            <div id="assessmentCardGrid" class="assessment-card-grid"></div>
+            <p class="state state--inline" id="assessmentEmpty" role="status">
+              Loading assessments…
             </p>
           </section>
 
@@ -485,15 +573,6 @@
               />
             </div>
 
-            <div class="field">
-              <label for="assessmentSubject">Subject</label>
-              <input
-                type="text"
-                id="assessmentSubject"
-                required
-                placeholder="e.g. Dairy production"
-              />
-            </div>
 
             <div class="field">
               <label for="assessmentType">Assessment type</label>

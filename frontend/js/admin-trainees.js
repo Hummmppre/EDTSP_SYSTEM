@@ -275,7 +275,8 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const response = await fetch(`${TRAINEES_API_URL}/${userId}`, {
                 method: "DELETE",
-                headers: authHeaders()
+                headers: { ...authHeaders(), "Content-Type": "application/json" },
+                body: JSON.stringify({ version: openTrainee.version })
             });
 
             if (response.status === 401) {

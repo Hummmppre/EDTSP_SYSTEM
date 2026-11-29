@@ -247,20 +247,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
         row.appendChild(buildStatusCell(account));
 
-        const actionCell = document.createElement("td");
-        const viewButton = document.createElement("button");
-
-        viewButton.type = "button";
-        viewButton.className = "row-action";
-        viewButton.textContent = "View";
-        viewButton.setAttribute(
-            "aria-label",
-            `View payments for ${account.fullName}${account.programName ? ` — ${account.programName}` : ""}`
-        );
-        viewButton.addEventListener("click", () => openDetails(account.id));
-
-        actionCell.appendChild(viewButton);
-        row.appendChild(actionCell);
+        // Keep table semantics and a native keyboard action in the name cell.
+        const nameButton = document.createElement("button");
+        nameButton.type = "button";
+        nameButton.className = "payment-record-name";
+        nameButton.textContent = account.fullName;
+        nameButton.setAttribute("aria-label", `View payments for ${account.fullName} — ${account.programName || "payment account"}`);
+        nameButton.setAttribute("aria-haspopup", "dialog");
+        row.cells[1].replaceChildren(nameButton);
+        row.addEventListener("click", () => {
+            nameButton.focus({ preventScroll: true });
+            openDetails(account.id);
+        });
 
         return row;
     }
@@ -272,7 +270,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const row = document.createElement("tr");
             const cell = document.createElement("td");
 
-            cell.colSpan = 8;
+            cell.colSpan = 7;
             cell.className = "text-center";
             cell.textContent = "No payment accounts found.";
             row.appendChild(cell);
@@ -307,7 +305,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const row = document.createElement("tr");
             const cell = document.createElement("td");
 
-            cell.colSpan = 7;
+            cell.colSpan = 6;
             cell.className = "text-center";
             cell.textContent = "No payments recorded yet.";
             row.appendChild(cell);
@@ -320,7 +318,20 @@ document.addEventListener("DOMContentLoaded", () => {
             const row = document.createElement("tr");
             const traineeCell = document.createElement("td");
 
-            traineeCell.textContent = transaction.traineeName;
+            row.dataset.transactionId = transaction.receiptNumber;
+
+            const traineeButton = document.createElement("button");
+
+            traineeButton.type = "button";
+            traineeButton.className = "payment-record-name";
+            traineeButton.textContent = transaction.traineeName;
+            traineeButton.setAttribute(
+                "aria-label",
+                `View payment ${transaction.receiptNumber} for ${transaction.traineeName}`
+            );
+            traineeButton.setAttribute("aria-haspopup", "dialog");
+
+            traineeCell.appendChild(traineeButton);
 
             if (transaction.programName) {
                 const program = document.createElement("small");
@@ -354,22 +365,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 row.appendChild(element);
             });
 
-            const actionCell = document.createElement("td");
-            const viewButton = document.createElement("button");
-
-            viewButton.type = "button";
-            viewButton.className = "row-action";
-            viewButton.textContent = "View";
-            viewButton.setAttribute(
-                "aria-label",
-                `View payment ${transaction.receiptNumber}`
-            );
-            viewButton.addEventListener("click", () =>
-                openTransactionDetails(transaction)
-            );
-
-            actionCell.appendChild(viewButton);
-            row.appendChild(actionCell);
+            row.addEventListener("click", () => {
+                traineeButton.focus({ preventScroll: true });
+                openTransactionDetails(transaction);
+            });
 
             transactionBody.appendChild(row);
         });
@@ -1024,7 +1023,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 `${PAYMENTS_API_URL}/${deletingPayment.id}`,
                 {
                     method: "DELETE",
-                    headers: authHeaders()
+                    body: JSON.stringify({ version: deletingPayment.version }),
+                    headers: { ...authHeaders(), "Content-Type": "application/json" }
                 }
             );
 

@@ -2,6 +2,7 @@ const { google } = require("googleapis");
 
 const Cow = require("../models/Cow");
 const MaintenanceActivity = require("../models/MaintenanceActivity");
+const User = require("../models/User");
 const { resolveField } = require("./integrationCredentials");
 const {
   integrationError,
@@ -44,6 +45,7 @@ async function getCalendarStatus({ verify = false } = {}) {
 
   return {
     enabled,
+    version: connection.version,
     configured: connection.configured,
     accountConnected: connection.connected,
     connected: connection.connected && connection.calendarAuthorized,
@@ -53,6 +55,7 @@ async function getCalendarStatus({ verify = false } = {}) {
     needsReconnect: connection.needsReconnect,
     reconnectReason: connection.reconnectReason,
     scopes: connection.scopes,
+    source: connection.source,
   };
 }
 
@@ -60,6 +63,63 @@ function fullName(user) {
   if (!user || !user.firstName) return "";
 
   return `${user.firstName} ${user.lastName || ""}`.trim();
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ADMIN_EMAIL_TTL_MS = 60 * 1000;
+let adminEmailCache = { at: 0, emails: [] };
+
+function uniqueEmails(values) {
+  const seen = new Set();
+  const emails = [];
+
+  for (const value of values) {
+    const email = String(value || "")
+      .trim()
+      .toLowerCase();
+
+    if (!email || !EMAIL_PATTERN.test(email) || seen.has(email)) continue;
+
+    seen.add(email);
+    emails.push(email);
+  }
+
+  return emails;
+}
+
+// Every administrator needs the event on their own calendar, so their accounts
+// are invited as guests. The list is cached briefly because syncing loops call
+// this once per activity.
+async function getAdminEmails() {
+  if (Date.now() - adminEmailCache.at < ADMIN_EMAIL_TTL_MS) {
+    return adminEmailCache.emails;
+  }
+
+  try {
+    const admins = await User.find({ role: "admin" })
+      .select("email")
+      .lean();
+
+    adminEmailCache = {
+      at: Date.now(),
+      emails: uniqueEmails(admins.map((admin) => admin.email)),
+    };
+  } catch (error) {
+    console.error("Google Calendar admin lookup error:", error.message);
+  }
+
+  return adminEmailCache.emails;
+}
+
+// The assigned trainee and every administrator are added as guests so Google
+// puts the event on each of their calendars. The connected account is not
+// filtered out; Google already owns the event it creates.
+async function buildEventAttendees(activity) {
+  const traineeEmail =
+    activity.assignedTrainee && activity.assignedTrainee.email;
+  const emails = uniqueEmails([traineeEmail, ...(await getAdminEmails())]);
+
+  return emails.map((email) => ({ email }));
 }
 
 async function createEventForActivity({ activity, cow, auth: existingAuth }) {
@@ -95,11 +155,13 @@ async function createEventForActivity({ activity, cow, auth: existingAuth }) {
     "Scheduled from the EDTSP cow maintenance portal.",
   ].join("\n");
 
+  const attendees = await buildEventAttendees(activity);
   let response;
 
   try {
     response = await calendar.events.insert({
       calendarId: await getCalendarId(),
+      sendUpdates: attendees.length ? "all" : "none",
       requestBody: {
         summary: `${activity.type} — ${cow.name} (${cow.cowId})`,
         description,
@@ -112,11 +174,12 @@ async function createEventForActivity({ activity, cow, auth: existingAuth }) {
           timeZone: getTimeZone(),
         },
         reminders: { useDefault: true },
+        ...(attendees.length ? { attendees } : {}),
       },
     });
   } catch (error) {
     if (isDeadCredentialError(error)) {
-      await markConnectionInvalid();
+      await markConnectionInvalid(auth);
       throw integrationError(
         "The Google connection expired or was revoked. Reconnect the Google account in System settings, then try again.",
         "needs_reconnect",
@@ -190,7 +253,7 @@ async function listUpcomingEvents() {
     return response.data.items || [];
   } catch (error) {
     if (isDeadCredentialError(error)) {
-      await markConnectionInvalid();
+      await markConnectionInvalid(auth);
       throw integrationError(
         "The Google connection expired or was revoked. Reconnect the Google account in System settings, then try again.",
         "needs_reconnect",
@@ -320,7 +383,7 @@ async function syncPendingActivities() {
     $or: [{ googleCalendarEventId: null }, { googleCalendarEventId: "" }],
   })
     .populate("cow", "cowId name")
-    .populate("assignedTrainee", "firstName lastName")
+    .populate("assignedTrainee", "firstName lastName email")
     .sort({ scheduledFor: 1 })
     .limit(100);
 

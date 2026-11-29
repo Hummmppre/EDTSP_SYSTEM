@@ -9,9 +9,29 @@ const googleCalendarCredentialSchema = new mongoose.Schema(
             default: "google"
         },
 
+        // Legacy plaintext token. Encrypted tokens use the fields below; this
+        // is only selected by the migration script and never read at runtime.
         refreshToken: {
             type: String,
-            required: true
+            required: false,
+            select: false
+        },
+
+        refreshTokenCiphertext: {
+            type: String
+        },
+
+        refreshTokenIv: {
+            type: String
+        },
+
+        refreshTokenAuthTag: {
+            type: String
+        },
+
+        tokenKeyVersion: {
+            type: Number,
+            default: 1
         },
 
         accountEmail: {

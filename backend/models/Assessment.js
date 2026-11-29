@@ -10,6 +10,9 @@ const assessmentSchema = new mongoose.Schema(
             required: true
         },
 
+        // One assignment may create separate records for several trainees.
+        assignmentId: { type: mongoose.Schema.Types.ObjectId },
+
         assessmentTitle: {
             type: String,
             required: true,
@@ -18,7 +21,7 @@ const assessmentSchema = new mongoose.Schema(
 
         subject: {
             type: String,
-            required: true,
+            default: "",
             trim: true
         },
         assessmentType: {
@@ -55,6 +58,9 @@ dueDate: {
             default: null
         },
 
+        // Kept separate because grading can replace the record's remarks.
+        instructions: { type: String },
+
         remarks: {
             type: String,
             default: ""
@@ -68,6 +74,14 @@ dueDate: {
             contentType: { type: String, default: "" },
             size: { type: Number, default: 0 }
         },
+
+        additionalAttachments: [{
+            _id: false,
+            fileId: { type: String, required: true },
+            filename: { type: String, required: true },
+            contentType: { type: String, required: true },
+            size: { type: Number, required: true, min: 1 }
+        }],
 
         submittedAt: {
             type: Date,

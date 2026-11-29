@@ -12,19 +12,19 @@ const VERSION_CONFLICT_CODE = "VERSION_CONFLICT";
 const VERSION_CONFLICT_MESSAGE =
   "This record changed while you were editing it. Refresh the record to load the latest version, then apply your changes again.";
 
-// Returns { provided, value, invalid }. An omitted version keeps legacy
-// clients working (the write still increments, it just cannot detect a stale
-// read); a malformed value is rejected rather than treated as "no version".
+// A loaded version is mandatory. Multipart forms send decimal strings;
+// reject coercible non-counters such as false, [], whitespace, and fractions.
 function readExpectedVersion(body) {
   const raw = body ? body.version : undefined;
 
   if (raw === undefined || raw === null || raw === "") {
-    return { provided: false, value: null, invalid: false };
+    return { provided: false, value: null, invalid: true };
   }
 
-  const value = Number(raw);
+  const value = typeof raw === "number" || (typeof raw === "string" && /^\d+$/.test(raw))
+    ? Number(raw) : NaN;
 
-  if (!Number.isInteger(value) || value < 0) {
+  if (!Number.isSafeInteger(value) || value < 0) {
     return { provided: true, value: null, invalid: true };
   }
 
@@ -34,7 +34,9 @@ function readExpectedVersion(body) {
 // Documents written before `__v` was the counter may not have the key yet, so
 // an expected version of 0 also matches a missing version key.
 function versionFilter(expectedVersion) {
-  if (expectedVersion === null || expectedVersion === undefined) return {};
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+    throw new TypeError("A nonnegative expected version is required.");
+  }
 
   if (expectedVersion === 0) {
     return {

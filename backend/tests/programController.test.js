@@ -45,19 +45,21 @@ test("program update preserves omitted dates, clears blank dates and permits unc
     t.mock.method(Program, "findById", async () => stored);
     const write = t.mock.method(Program, "findOneAndUpdate", async (_, update) => ({ ...stored, ...update.$set }));
 
-    const omitted = await request(updateProgram, { description: "Updated description" });
+    const missing = await request(updateProgram, { description: "Updated description" });
+    assert.equal(missing.statusCode, 400);
+    const omitted = await request(updateProgram, { version: 0, description: "Updated description" });
     assert.equal(omitted.statusCode, 200);
     assert.equal(omitted.body.program.startDate, stored.startDate);
     assert.equal(omitted.body.program.eligibility, stored.eligibility);
     assert.equal(Object.hasOwn(write.mock.calls[0].arguments[1].$set, "startDate"), false);
 
     for (const startDate of ["", null, "2000-01-02"]) {
-        const res = await request(updateProgram, { startDate });
+        const res = await request(updateProgram, { startDate, version: 0 });
         assert.equal(res.statusCode, 200);
         assert.deepEqual(res.body.program.startDate, startDate ? stored.startDate : null);
     }
 
-    const changedPast = await request(updateProgram, { startDate: "2000-01-01" });
+    const changedPast = await request(updateProgram, { version: 0, startDate: "2000-01-01" });
     assert.equal(changedPast.statusCode, 400);
     assert.equal(changedPast.body.message, "Scheduled start date cannot be in the past.");
     assert.equal(write.mock.callCount(), 4);

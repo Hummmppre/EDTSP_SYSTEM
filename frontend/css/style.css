@@ -4,6 +4,8 @@
    Tokens are identical to auth.css and portal.css.
    ========================================================================== */
 
+@import url("scrollbars.css");
+
 /* ---------- Fonts (self-hosted, variable) ---------- */
 
 @font-face {

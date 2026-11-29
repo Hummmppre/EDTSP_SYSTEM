@@ -977,7 +977,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  async function replaceDocument(applicationId, type, oldFileId, button) {
+  async function replaceDocument(applicationId, version, type, oldFileId, button) {
 
     const picker = document.createElement("input");
 
@@ -1029,13 +1029,15 @@
 
         form.append("file", file, file.name);
 
-        await apiUpload(
+        form.append("version", version);
+        const uploaded = await apiUpload(
           `/applications/${applicationId}/documents/${DOCUMENT_TYPES.find((entry) => entry.type === type).field}`,
           form,
         );
 
         await api(`/applications/${applicationId}/documents/${oldFileId}`, {
           method: "DELETE",
+          body: JSON.stringify({ version: uploaded.version }),
         });
 
         await loadApplicationState();
@@ -1096,7 +1098,7 @@
     });
   }
 
-  async function removeDocument(applicationId, fileId) {
+  async function removeDocument(applicationId, version, fileId) {
     if (!(await confirmDocumentRemoval())) return;
 
     setStatusDocumentError("");
@@ -1104,6 +1106,7 @@
     try {
       await api(`/applications/${applicationId}/documents/${fileId}`, {
         method: "DELETE",
+        body: JSON.stringify({ version }),
       });
 
       await loadApplicationState();
@@ -1193,7 +1196,7 @@
           replace.textContent = "Replace";
           replace.setAttribute("aria-label", `Replace ${file.filename}`);
           replace.addEventListener("click", () =>
-            replaceDocument(application._id, entry.type, file.fileId, replace),
+            replaceDocument(application._id, application.version, entry.type, file.fileId, replace),
           );
 
           actions.append(replace);
@@ -1206,7 +1209,7 @@
             remove.textContent = "Remove";
             remove.setAttribute("aria-label", `Remove ${file.filename}`);
             remove.addEventListener("click", () =>
-              removeDocument(application._id, file.fileId),
+              removeDocument(application._id, application.version, file.fileId),
             );
 
             actions.append(remove);
@@ -3361,7 +3364,9 @@
     saveDraft();
   });
 
+  let withdrawTarget;
   function closeWithdrawModal() {
+    withdrawTarget = null;
     elements.withdrawModal.classList.remove("show");
     document.body.classList.remove("modal-open");
   }
@@ -3369,6 +3374,7 @@
   elements.withdrawBtn.addEventListener("click", () => {
     if (!state.application) return;
 
+    withdrawTarget = { id: state.application._id, version: state.application.version };
     elements.withdrawModal.classList.add("show");
     document.body.classList.add("modal-open");
   });
@@ -3377,7 +3383,7 @@
   elements.cancelWithdrawClose.addEventListener("click", closeWithdrawModal);
 
   elements.confirmWithdraw.addEventListener("click", async () => {
-    if (!state.application) {
+    if (!withdrawTarget) {
       closeWithdrawModal();
       return;
     }
@@ -3386,8 +3392,9 @@
     elements.confirmWithdraw.disabled = true;
 
     try {
-      await api(`/applications/${state.application._id}/withdraw`, {
+      await api(`/applications/${withdrawTarget.id}/withdraw`, {
         method: "POST",
+        body: JSON.stringify({ version: withdrawTarget.version }),
       });
 
       state.justSubmitted = false;

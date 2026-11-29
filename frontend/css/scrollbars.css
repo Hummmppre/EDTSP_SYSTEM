@@ -1,0 +1,30 @@
+/* Shared scrollbar treatment for pages and nested scroll areas. */
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: #e4e4e4;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #b9b9b9;
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #e4e4e4 transparent;
+    }
+  }
+}

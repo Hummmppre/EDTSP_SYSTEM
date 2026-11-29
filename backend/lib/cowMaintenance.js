@@ -46,6 +46,7 @@ function activityRow(activity) {
 
     return {
         id: String(activity._id),
+        version: currentVersionOf(activity),
         cowRecordId: cow._id ? String(cow._id) : null,
         cowId: cow.cowId || "",
         cowName: cow.name || "",

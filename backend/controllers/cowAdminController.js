@@ -22,10 +22,43 @@ const {
 const HEALTH_STATUSES = ["Healthy", "Under Observation", "Under Treatment"];
 const CARE_STATUSES = ["Active", "Inactive"];
 const ACTIVITY_TYPES = ["Feeding", "Drinking", "Medication", "General care"];
+const ACTIVITY_STATUSES = ["Pending", "Completed"];
 
 function cleanText(value) {
     return String(value === undefined || value === null ? "" : value).trim();
 }
+
+function objectIds(values) {
+    const ids = [...new Set((values || []).map(value => cleanText(value)))];
+
+    return {
+        ids,
+        valid: ids.every(isValidObjectId)
+    };
+}
+
+function calendarWarningFor(error) {
+    if (error.code === "disabled") {
+        return "The activity was saved, but Google Calendar is turned off in system settings.";
+    }
+
+    if (error.code === "not_configured") {
+        return "The activity was saved, but Google Calendar is not configured on the server.";
+    }
+
+    if (error.code === "not_connected") {
+        return "The activity was saved, but Google Calendar is not connected, so no event was created.";
+    }
+
+    if (error.code === "needs_reconnect" || error.code === "missing_scope") {
+        return "The activity was saved, but the Google connection needs to be reauthorized in System settings.";
+    }
+
+    console.error("Google Calendar sync error:", error);
+
+    return "The activity was saved, but Google Calendar could not be updated.";
+}
+
 
 function isValidObjectId(value) {
     return Boolean(value) && mongoose.Types.ObjectId.isValid(String(value));
@@ -427,6 +460,78 @@ const updateCow = async (req, res) => {
     }
 };
 
+// ADMIN: remove an animal and the care schedule that belonged to it
+const deleteCow = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.cowId)) {
+            return res.status(404).json({
+                success: false,
+                message: "Cow not found."
+            });
+        }
+
+        const expectedVersion = readExpectedVersion(req.body);
+
+        if (expectedVersion.invalid) {
+            return res.status(400).json({
+                success: false,
+                message: "Version must be a non-negative integer."
+            });
+        }
+
+        // Activities describe one animal, so they are removed with it instead of
+        // being left behind without a cow to point at.
+        const activitiesRemoved = await MaintenanceActivity.countDocuments({
+            cow: req.params.cowId
+        });
+
+        const deleted = await Cow.findOneAndDelete({
+            _id: req.params.cowId,
+            ...versionFilter(expectedVersion.value)
+        });
+
+        if (!deleted) {
+            const current = await Cow.findById(req.params.cowId).lean();
+
+            if (!current) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Cow not found."
+                });
+            }
+
+            return sendVersionConflict(res, {
+                currentVersion: currentVersionOf(current),
+                current: cowRow(current)
+            });
+        }
+
+        if (activitiesRemoved) {
+            await MaintenanceActivity.deleteMany({ cow: deleted._id });
+        }
+
+        const message = activitiesRemoved
+            ? `Cow record deleted along with ${activitiesRemoved} maintenance ${
+                  activitiesRemoved === 1 ? "activity" : "activities"
+              }.`
+            : "Cow record deleted.";
+
+        return res.status(200).json({
+            success: true,
+            message,
+            activitiesRemoved
+        });
+
+    } catch (error) {
+        console.error("Delete cow error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to delete this cow record."
+        });
+    }
+};
+
 // ADMIN: the care schedule across every animal
 const listActivities = async (req, res) => {
     try {
@@ -469,24 +574,28 @@ const listActivities = async (req, res) => {
     }
 };
 
-// ADMIN: schedule a care activity for an animal
+// ADMIN: schedule a care activity for one or more animals
 const createActivity = async (req, res) => {
     try {
         const body = req.body || {};
 
-        if (!isValidObjectId(body.cowId)) {
+        const cowSelection = objectIds(
+            Array.isArray(body.cowIds) ? body.cowIds : [body.cowId]
+        );
+
+        if (!cowSelection.ids.length || !cowSelection.valid) {
             return res.status(400).json({
                 success: false,
-                message: "Choose a cow."
+                message: "Choose at least one cow."
             });
         }
 
-        const cow = await Cow.findById(body.cowId);
+        const cows = await Cow.find({ _id: { $in: cowSelection.ids } });
 
-        if (!cow) {
+        if (cows.length !== cowSelection.ids.length) {
             return res.status(404).json({
                 success: false,
-                message: "Cow not found."
+                message: "One or more of the chosen cows no longer exists."
             });
         }
 
@@ -517,11 +626,25 @@ const createActivity = async (req, res) => {
             });
         }
 
-        // With no trainee sent, the cow's own assignment is reused as before.
-        let assignedTraineeId = cow.assignedTrainee;
+        const traineeSelection = objectIds(
+            Array.isArray(body.assignedTraineeIds)
+                ? body.assignedTraineeIds
+                : cleanText(body.assignedTrainee)
+                ? [body.assignedTrainee]
+                : []
+        );
 
-        if (cleanText(body.assignedTrainee)) {
-            const resolved = await resolveAssignableTrainee(body.assignedTrainee);
+        if (!traineeSelection.valid) {
+            return res.status(400).json({
+                success: false,
+                message: "Choose a valid trainee."
+            });
+        }
+
+        const chosenTrainees = [];
+
+        for (const traineeId of traineeSelection.ids) {
+            const resolved = await resolveAssignableTrainee(traineeId);
 
             if (resolved.error) {
                 return res.status(400).json({
@@ -530,75 +653,82 @@ const createActivity = async (req, res) => {
                 });
             }
 
-            assignedTraineeId = resolved.trainee._id;
+            chosenTrainees.push(resolved.trainee);
         }
 
-        const activity = await MaintenanceActivity.create({
-            cow: cow._id,
-            type,
-            description,
-            scheduledFor,
-            assignedTrainee: assignedTraineeId || null,
-            recordedBy: req.user && req.user.id
-        });
+        // Every chosen cow is scheduled once per chosen trainee. With no
+        // trainee chosen, the cow's own assignment is reused as before.
+        const schedule = cows.flatMap(cow =>
+            chosenTrainees.length
+                ? chosenTrainees.map(trainee => ({
+                      cow,
+                      traineeId: trainee._id
+                  }))
+                : [{ cow, traineeId: cow.assignedTrainee }]
+        );
 
-        await activity.populate("cow", "cowId name");
-        await activity.populate("assignedTrainee", "firstName lastName email");
+        const saved = [];
+        const calendarWarnings = [];
 
-        if (activity.assignedTrainee && activity.assignedTrainee.email) {
-            await sendCowMaintenanceAssigned({
-                to: activity.assignedTrainee.email,
-                name: `${activity.assignedTrainee.firstName} ${activity.assignedTrainee.lastName}`,
-                cowId: cow.cowId,
-                cowName: cow.name,
-                activityType: activity.type,
-                description: activity.description,
-                scheduledFor: activity.scheduledFor
+        for (const { cow, traineeId } of schedule) {
+            const activity = await MaintenanceActivity.create({
+                cow: cow._id,
+                type,
+                description,
+                scheduledFor,
+                assignedTrainee: traineeId || null,
+                recordedBy: req.user && req.user.id
             });
-        }
 
-        let calendarSynced = false;
-        let calendarWarning = "";
+            await activity.populate("cow", "cowId name");
+            await activity.populate(
+                "assignedTrainee",
+                "firstName lastName email"
+            );
 
-        try {
-            const event = await createEventForActivity({ activity, cow });
-
-            activity.googleCalendarEventId = event.id;
-            activity.googleCalendarEventLink = event.htmlLink;
-            activity.calendarSyncedAt = new Date();
-
-            await activity.save();
-            calendarSynced = true;
-        } catch (error) {
-            // The activity is useful without calendar sync, so never roll it back.
-            if (error.code === "disabled") {
-                calendarWarning =
-                    "The activity was saved, but Google Calendar is turned off in system settings.";
-            } else if (error.code === "not_configured") {
-                calendarWarning =
-                    "The activity was saved, but Google Calendar is not configured on the server.";
-            } else if (error.code === "not_connected") {
-                calendarWarning =
-                    "The activity was saved, but Google Calendar is not connected, so no event was created.";
-            } else if (
-                error.code === "needs_reconnect" ||
-                error.code === "missing_scope"
-            ) {
-                calendarWarning =
-                    "The activity was saved, but the Google connection needs to be reauthorized in System settings.";
-            } else {
-                console.error("Google Calendar sync error:", error);
-                calendarWarning =
-                    "The activity was saved, but Google Calendar could not be updated.";
+            if (activity.assignedTrainee && activity.assignedTrainee.email) {
+                await sendCowMaintenanceAssigned({
+                    to: activity.assignedTrainee.email,
+                    name: `${activity.assignedTrainee.firstName} ${activity.assignedTrainee.lastName}`,
+                    cowId: cow.cowId,
+                    cowName: cow.name,
+                    activityType: activity.type,
+                    description: activity.description,
+                    scheduledFor: activity.scheduledFor
+                });
             }
+
+            try {
+                const event = await createEventForActivity({ activity, cow });
+
+                activity.googleCalendarEventId = event.id;
+                activity.googleCalendarEventLink = event.htmlLink;
+                activity.calendarSyncedAt = new Date();
+
+                await activity.save();
+            } catch (error) {
+                // The activity is useful without calendar sync, so never roll it back.
+                const warning = calendarWarningFor(error);
+
+                if (!calendarWarnings.includes(warning)) {
+                    calendarWarnings.push(warning);
+                }
+            }
+
+            saved.push(activityRow(activity));
         }
 
         return res.status(201).json({
             success: true,
-            message: "Maintenance activity saved.",
-            calendarSynced,
-            calendarWarning,
-            activity: activityRow(activity)
+            message:
+                saved.length > 1
+                    ? `${saved.length} maintenance activities saved.`
+                    : "Maintenance activity saved.",
+            count: saved.length,
+            calendarSynced: !calendarWarnings.length,
+            calendarWarning: calendarWarnings.join(" "),
+            activities: saved,
+            activity: saved[0]
         });
 
     } catch (error) {
@@ -611,11 +741,197 @@ const createActivity = async (req, res) => {
     }
 };
 
+// ADMIN: correct a scheduled activity. Marking it Completed is what ticks the
+// activity off on the trainee's daily schedule, because they read this record.
+const updateActivity = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.activityId)) {
+            return res.status(404).json({
+                success: false,
+                message: "Maintenance activity not found."
+            });
+        }
+
+        const expectedVersion = readExpectedVersion(req.body);
+
+        if (expectedVersion.invalid) {
+            return res.status(400).json({
+                success: false,
+                message: "Version must be a non-negative integer."
+            });
+        }
+
+        const existing = await MaintenanceActivity.findById(
+            req.params.activityId
+        );
+
+        if (!existing) {
+            return res.status(404).json({
+                success: false,
+                message: "Maintenance activity not found."
+            });
+        }
+
+        const body = req.body || {};
+        const updates = {};
+
+        if (body.cowId !== undefined) {
+            if (!isValidObjectId(body.cowId)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Choose a cow."
+                });
+            }
+
+            const cow = await Cow.findById(body.cowId);
+
+            if (!cow) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Cow not found."
+                });
+            }
+
+            updates.cow = cow._id;
+        }
+
+        if (body.type !== undefined) {
+            const type = cleanText(body.type);
+
+            if (!ACTIVITY_TYPES.includes(type)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Choose a valid activity type."
+                });
+            }
+
+            updates.type = type;
+        }
+
+        if (body.description !== undefined) {
+            const description = cleanText(body.description);
+
+            if (!description || description.length > 300) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Enter an activity description of 300 characters or fewer."
+                });
+            }
+
+            updates.description = description;
+        }
+
+        if (body.scheduledFor !== undefined) {
+            const scheduledFor = new Date(body.scheduledFor);
+
+            if (!body.scheduledFor || Number.isNaN(scheduledFor.getTime())) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Enter a valid schedule date and time."
+                });
+            }
+
+            updates.scheduledFor = scheduledFor;
+        }
+
+        if (body.assignedTrainee !== undefined) {
+            const raw = cleanText(body.assignedTrainee);
+
+            if (!raw) {
+                updates.assignedTrainee = null;
+            } else {
+                const resolved = await resolveAssignableTrainee(
+                    raw,
+                    existing.assignedTrainee
+                );
+
+                if (resolved.error) {
+                    return res.status(400).json({
+                        success: false,
+                        message: resolved.error
+                    });
+                }
+
+                updates.assignedTrainee = resolved.trainee._id;
+            }
+        }
+
+        if (body.status !== undefined) {
+            const status = cleanText(body.status);
+
+            if (!ACTIVITY_STATUSES.includes(status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Choose a valid activity status."
+                });
+            }
+
+            updates.status = status;
+
+            // Only a real transition touches the completion stamp, so editing
+            // an already completed activity keeps who finished it and when.
+            if (status === "Completed" && existing.status !== "Completed") {
+                updates.completedAt = new Date();
+                updates.completedBy = req.user && req.user.id;
+            } else if (status === "Pending" && existing.status === "Completed") {
+                updates.completedAt = null;
+                updates.completedBy = null;
+            }
+        }
+
+        if (!Object.keys(updates).length) {
+            return res.status(400).json({
+                success: false,
+                message: "Send at least one field to update."
+            });
+        }
+
+        const updated = await MaintenanceActivity.findOneAndUpdate(
+            { _id: existing._id, ...versionFilter(expectedVersion.value) },
+            { $set: updates, $inc: { __v: 1 } },
+            { new: true, runValidators: true }
+        )
+            .populate("cow", "cowId name")
+            .populate("assignedTrainee", "firstName lastName");
+
+        if (!updated) {
+            const current = await MaintenanceActivity.findById(existing._id)
+                .populate("cow", "cowId name")
+                .populate("assignedTrainee", "firstName lastName")
+                .lean();
+
+            return sendVersionConflict(res, {
+                currentVersion: currentVersionOf(current),
+                current: current ? activityRow(current) : null
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message:
+                updated.status === "Completed"
+                    ? "Maintenance activity updated and marked completed for the trainee."
+                    : "Maintenance activity updated.",
+            activity: activityRow(updated)
+        });
+
+    } catch (error) {
+        console.error("Update maintenance activity error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to update this maintenance activity."
+        });
+    }
+};
+
 module.exports = {
     listCows,
     listAssignableTraineesForCows,
     createCow,
     updateCow,
+    deleteCow,
     listActivities,
-    createActivity
+    createActivity,
+    updateActivity
 };

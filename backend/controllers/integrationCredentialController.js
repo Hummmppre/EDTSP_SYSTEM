@@ -20,6 +20,7 @@ const {
 const { IntegrationCryptoError } = require("../lib/credentialCrypto");
 const { readConnection } = require("../lib/googleConnection");
 
+const { requireVersion, sendVersionConflict } = require('../lib/settingsVersion');
 const GOOGLE_CARDS = new Set(["google-calendar", "google-sheets"]);
 
 function sendError(res, status, code, message, extra = {}) {
@@ -54,7 +55,7 @@ function parseFieldsBody(body) {
     };
   }
 
-  const fields = {};
+  const fields = Object.create(null);
 
   for (const [name, value] of Object.entries(raw)) {
     if (typeof value !== "string") {
@@ -62,20 +63,19 @@ function parseFieldsBody(body) {
         ok: false,
         code: "invalid_field",
         message: "Credential values must be strings.",
-        field: name,
+
       };
     }
 
     const trimmed = value.trim();
 
-    if (!trimmed) continue;
 
     if (trimmed.length > 512) {
       return {
         ok: false,
         code: "invalid_field",
         message: "A credential value is too long.",
-        field: name,
+
       };
     }
 
@@ -119,24 +119,14 @@ async function adminFor(req) {
   }
 }
 
-async function validationContext(card, req) {
+async function validationContext(card) {
   const context = {
     redirectUri: process.env.GOOGLE_CALENDAR_REDIRECT_URI || "http://localhost",
   };
 
   if (GOOGLE_CARDS.has(card)) {
-    try {
-      const connection = await readConnection();
-
-      context.refreshToken = connection.refreshToken || "";
-      context.scopes =
-        connection.credential && Array.isArray(connection.credential.scopes)
-          ? connection.credential.scopes
-          : [];
-    } catch (error) {
-      context.refreshToken = "";
-      context.scopes = [];
-    }
+    const connection = await readConnection();
+    context.refreshToken = connection.refreshToken || "";
   }
 
   return context;
@@ -147,7 +137,7 @@ function fieldErrors(errors) {
 
   return {
     code: first ? first.code : "invalid_field",
-    field: first ? first.field : undefined,
+    field: first && first.code !== "unknown_field" ? first.field : undefined,
     message:
       first && first.code === "unknown_field"
         ? "The request contains an unknown credential field."
@@ -198,10 +188,22 @@ async function testIntegration(req, res) {
       );
     }
 
+    const testingDraft = Object.values(resolved.sources).includes("candidate");
+    const credentialUpdatedAt = testingDraft ? null : await credentialUpdatedAtFor(card);
     const result = await validateIntegration(card, {
       values: resolved.values,
-      context: await validationContext(card, req),
+      context: await validationContext(card),
     });
+
+    // A draft test must not mark the currently active credentials as validated.
+    if (!testingDraft) {
+      try {
+        await upsertValidationStatus({ card, ...result, credentialUpdatedAt });
+      } catch (error) {
+        console.error("Integration test status update error.");
+      }
+    }
+
     const admin = await adminFor(req);
 
     await recordAudit({
@@ -218,7 +220,7 @@ async function testIntegration(req, res) {
       ...serializeValidation(result),
     });
   } catch (error) {
-    console.error("Integration test error:", error);
+    console.error("Integration test error.");
 
     return sendError(
       res,
@@ -235,6 +237,8 @@ async function saveIntegration(req, res) {
   if (!card) return;
 
   try {
+    const version = requireVersion(req.body, res);
+    if (version === null) return;
     if (!encryptionConfigured()) {
       return sendError(
         res,
@@ -283,7 +287,7 @@ async function saveIntegration(req, res) {
 
     const result = await validateIntegration(card, {
       values: resolved.values,
-      context: await validationContext(card, req),
+      context: await validationContext(card),
     });
 
     if (
@@ -298,7 +302,7 @@ async function saveIntegration(req, res) {
       );
     }
 
-    if (!result.valid && result.state !== "awaiting_connection") {
+    if (!result.valid) {
       const admin = await adminFor(req);
 
       await recordAudit({
@@ -318,6 +322,7 @@ async function saveIntegration(req, res) {
     let metadata = await saveOverride({
       card,
       fields: resolved.values,
+      version,
       adminId: req.user.id,
     });
     const admin = await adminFor(req);
@@ -338,7 +343,7 @@ async function saveIntegration(req, res) {
       });
       metadata = (await getMetadata(card)) || metadata;
     } catch (statusError) {
-      console.error("Integration status update error:", statusError.message);
+      console.error("Integration status update error.");
     }
 
     await recordAudit({
@@ -355,6 +360,7 @@ async function saveIntegration(req, res) {
       integration: metadata,
     });
   } catch (error) {
+    if (error.code === 'VERSION_CONFLICT') return sendVersionConflict(res, { currentVersion: error.currentVersion });
     if (error instanceof IntegrationCryptoError) {
       return sendError(res, error.httpStatus, error.code, error.message);
     }
@@ -380,7 +386,7 @@ async function saveIntegration(req, res) {
       });
     }
 
-    console.error("Integration save error:", error);
+    console.error("Integration save error.");
 
     return sendError(
       res,
@@ -397,6 +403,8 @@ async function clearIntegration(req, res) {
   if (!card) return;
 
   try {
+    const version = requireVersion(req.body, res);
+    if (version === null) return;
     if (!encryptionConfigured()) {
       return sendError(
         res,
@@ -406,7 +414,7 @@ async function clearIntegration(req, res) {
       );
     }
 
-    const { clearedKeys } = await clearOverride(card);
+    const { clearedKeys } = await clearOverride(card, { version });
     const affected = card === "google-calendar" || card === "google-sheets"
       ? ["google-calendar", "google-sheets"]
       : [card];
@@ -420,7 +428,7 @@ async function clearIntegration(req, res) {
           resolved.complete ? "unverified" : "not_configured",
         );
       } catch (statusError) {
-        console.error("Integration status reset error:", statusError.message);
+        console.error("Integration status reset error.");
       }
     }
 
@@ -441,7 +449,7 @@ async function clearIntegration(req, res) {
       try {
         integrations[affectedCard] = await getMetadata(affectedCard);
       } catch (metadataError) {
-        console.error("Integration metadata error:", metadataError.message);
+        console.error("Integration metadata error.");
       }
     }
 
@@ -451,11 +459,12 @@ async function clearIntegration(req, res) {
       integrations,
     });
   } catch (error) {
+    if (error.code === 'VERSION_CONFLICT') return sendVersionConflict(res, { currentVersion: error.currentVersion });
     if (error instanceof IntegrationCryptoError) {
       return sendError(res, error.httpStatus, error.code, error.message);
     }
 
-    console.error("Integration clear error:", error);
+    console.error("Integration clear error.");
 
     return sendError(
       res,
@@ -507,7 +516,7 @@ async function listAudit(req, res) {
         : null,
     });
   } catch (error) {
-    console.error("Integration audit list error:", error);
+    console.error("Integration audit list error.");
 
     return sendError(res, 500, "internal_error", "Activity could not be loaded.");
   }

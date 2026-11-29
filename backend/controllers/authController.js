@@ -476,10 +476,18 @@ const resetPassword = async (req, res) => {
             );
         }
 
-        user.password = await bcrypt.hash(password, 12);
-        user.resetPasswordToken = undefined;
-        user.resetPasswordExpires = undefined;
-        await user.save();
+        // Recovery remains token-based, but invalidates open profile/password editors.
+        const result = await User.updateOne({
+            _id: user._id, resetPasswordToken: hashResetToken(token),
+            resetPasswordExpires: { $gt: new Date() }
+        }, {
+            $set: { password: await bcrypt.hash(password, 12) },
+            $unset: { resetPasswordToken: 1, resetPasswordExpires: 1 },
+            $inc: { __v: 1 }
+        });
+        if (!result.matchedCount) return res.status(400).json({
+            success: false, message: "This reset link is invalid or has expired. Please request a new one."
+        });
 
         // A completed reset removes any delay left by earlier failed logins.
         await clearLoginFailures(user.email);

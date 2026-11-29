@@ -287,10 +287,50 @@
           <header class="page__head">
             <div>
               <h1>System settings</h1>
-              <p class="page__deck">
-                Manage authentication, email, Google integrations, and security
-                for EDTSP.
-              </p>
+            </div>
+
+            <div class="google-account" id="googleAccountControl">
+              <div class="google-account__meta">
+                <span class="google-account__label">Google account</span>
+                <p
+                  class="google-account__status"
+                  id="googleAccountStatus"
+                  role="status"
+                  aria-live="polite"
+                >
+                  Checking the Google connection…
+                </p>
+                <p
+                  class="google-account__warning"
+                  id="googleAccountWarning"
+                  role="status"
+                  hidden
+                ></p>
+                <p
+                  class="google-account__notice"
+                  id="googleAccountNotice"
+                  hidden
+                ></p>
+              </div>
+
+              <div class="google-account__actions">
+                <button
+                  class="btn btn--primary btn--sm"
+                  id="googleAccountConnectBtn"
+                  type="button"
+                  hidden
+                >
+                  Connect Google account
+                </button>
+                <button
+                  class="btn btn--ghost btn--sm"
+                  id="googleAccountDisconnectBtn"
+                  type="button"
+                  hidden
+                >
+                  Disconnect
+                </button>
+              </div>
             </div>
           </header>
 
@@ -325,9 +365,11 @@
               <header class="panel__head settings-card__head">
                 <div class="settings-card__identity">
                   <h2 id="authentication-settings-title">
-                    Authentication settings
+                    Google Authentication
                   </h2>
-                  <p class="panel__sub">Control how people sign in to EDTSP.</p>
+                  <p class="panel__sub">
+                    Allow trainees to sign in using their Google accounts.
+                  </p>
                 </div>
 
                 <div class="settings-panel__controls">
@@ -341,7 +383,7 @@
                     type="button"
                     aria-expanded="false"
                     aria-controls="integration-google-auth-body"
-                    aria-label="Toggle Authentication settings"
+                    aria-label="Toggle Google Authentication"
                     data-card-trigger
                   >
                     <svg
@@ -362,15 +404,6 @@
                 inert
               >
                 <div class="settings-card__inner">
-                  <div class="settings-provider" id="integration-google-auth">
-                    <div class="settings-provider__body">
-                      <strong>Google Authentication</strong>
-                      <p>
-                        Allow trainees to sign in using their Google accounts.
-                      </p>
-                    </div>
-                  </div>
-
                   <div class="integration-credentials" data-credentials>
                     <div class="integration-fields">
                       <div
@@ -387,7 +420,7 @@
                           class="integration-field__input"
                           id="integration-google-auth-clientId"
                           name="clientId"
-                          type="text"
+                          type="password"
                           autocomplete="off"
                           spellcheck="false"
                           placeholder="Enter a new client ID"
@@ -452,12 +485,12 @@
                         type="button"
                         data-action="test"
                       >
-                        Test
+                        Validate
                       </button>
                       <button
                         class="btn btn--primary btn--sm"
                         type="button"
-                        data-action="save"
+                        data-action="save" disabled
                       >
                         Save
                       </button>
@@ -498,10 +531,10 @@
             >
               <header class="panel__head settings-card__head">
                 <div class="settings-card__identity">
-                  <h2 id="email-settings-title">Email settings</h2>
+                  <h2 id="email-settings-title">Brevo</h2>
                   <p class="panel__sub">
-                    Outgoing trainee notifications and the sender that delivers
-                    them.
+                    Send welcome, application, and assessment emails to
+                    trainees.
                   </p>
                 </div>
 
@@ -516,7 +549,7 @@
                     type="button"
                     aria-expanded="false"
                     aria-controls="integration-brevo-body"
-                    aria-label="Toggle Email settings"
+                    aria-label="Toggle Brevo"
                     data-card-trigger
                   >
                     <svg
@@ -537,16 +570,6 @@
                 inert
               >
                 <div class="settings-card__inner">
-                  <div class="settings-provider" id="integration-brevo">
-                    <div class="settings-provider__body">
-                      <strong>Brevo Email Notifications</strong>
-                      <p>
-                        Send welcome, application, and assessment emails to
-                        trainees.
-                      </p>
-                    </div>
-                  </div>
-
                   <div class="integration-credentials" data-credentials>
                     <div class="integration-fields">
                       <div class="field integration-field" data-field="apiKey">
@@ -594,12 +617,12 @@
                         type="button"
                         data-action="test"
                       >
-                        Test
+                        Validate
                       </button>
                       <button
                         class="btn btn--primary btn--sm"
                         type="button"
-                        data-action="save"
+                        data-action="save" disabled
                       >
                         Save
                       </button>
@@ -642,10 +665,6 @@
               <header class="panel__head settings-card__head">
                 <div class="settings-card__identity">
                   <h2 id="google-calendar-title">Google Calendar</h2>
-                  <p class="panel__sub">
-                    Create and update training events on the connected Google
-                    calendar.
-                  </p>
                 </div>
 
                 <div class="settings-panel__controls">
@@ -688,49 +707,9 @@
                     >
                       Checking the Google Calendar connection…
                     </p>
-                    <div class="integration-actions">
-                      <button
-                        class="btn btn--ghost btn--sm"
-                        id="googleCalendarConnectBtn"
-                        type="button"
-                        hidden
-                      >
-                        Connect Google
-                      </button>
-
-                      <button
-                        class="btn btn--ghost btn--sm"
-                        id="googleCalendarDisconnectBtn"
-                        type="button"
-                        hidden
-                      >
-                        Disconnect
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="settings-panel__notice">
-                    <p>
-                      Uses the same Google OAuth client and connected account as
-                      Google Sheets. Saving or clearing credentials here affects
-                      both.
-                    </p>
-                    <a class="text-link" href="#google-sheets-settings"
-                      >Open Google Sheets settings</a
-                    >
                   </div>
 
                   <div class="integration-credentials" data-credentials>
-                    <div class="integration-token" data-token>
-                      <span class="integration-token__label"
-                        >Google account</span
-                      >
-                      <strong data-token-account>Not connected</strong>
-                      <span
-                        class="integration-token__scopes"
-                        data-token-scopes
-                      ></span>
-                    </div>
 
                     <div class="integration-fields">
                       <div
@@ -747,19 +726,12 @@
                           class="integration-field__input"
                           id="integration-google-calendar-clientId"
                           name="clientId"
-                          type="text"
+                          type="password"
                           autocomplete="off"
                           spellcheck="false"
                           placeholder="Enter a new client ID"
-                          aria-describedby="integration-google-calendar-clientId-help"
                           data-secret-input
                         />
-                        <p
-                          class="field-note integration-field__help"
-                          id="integration-google-calendar-clientId-help"
-                        >
-                          Shared with Google Sheets.
-                        </p>
                       </div>
 
                       <div
@@ -782,7 +754,6 @@
                             spellcheck="false"
                             autocapitalize="off"
                             placeholder="Enter a new client secret"
-                            aria-describedby="integration-google-calendar-clientSecret-help"
                             data-secret-input
                           />
                           <button
@@ -795,12 +766,6 @@
                             Show
                           </button>
                         </div>
-                        <p
-                          class="field-note integration-field__help"
-                          id="integration-google-calendar-clientSecret-help"
-                        >
-                          Shared with Google Sheets.
-                        </p>
                       </div>
                     </div>
 
@@ -810,12 +775,12 @@
                         type="button"
                         data-action="test"
                       >
-                        Test
+                        Validate
                       </button>
                       <button
                         class="btn btn--primary btn--sm"
                         type="button"
-                        data-action="save"
+                        data-action="save" disabled
                       >
                         Save
                       </button>
@@ -858,10 +823,6 @@
               <header class="panel__head settings-card__head">
                 <div class="settings-card__identity">
                   <h2 id="google-sheets-title">Google Sheets</h2>
-                  <p class="panel__sub">
-                    Export trainee, program, and payment records to Google
-                    Sheets.
-                  </p>
                 </div>
 
                 <div class="settings-panel__controls">
@@ -904,49 +865,9 @@
                     >
                       Checking the Google Sheets connection…
                     </p>
-                    <div class="integration-actions">
-                      <button
-                        class="btn btn--ghost btn--sm"
-                        id="googleSheetsConnectBtn"
-                        type="button"
-                        hidden
-                      >
-                        Connect Google
-                      </button>
-
-                      <button
-                        class="btn btn--ghost btn--sm"
-                        id="googleSheetsDisconnectBtn"
-                        type="button"
-                        hidden
-                      >
-                        Disconnect
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="settings-panel__notice">
-                    <p>
-                      Uses the same Google OAuth client and connected account as
-                      Google Calendar. Saving or clearing credentials here
-                      affects both.
-                    </p>
-                    <a class="text-link" href="#google-calendar-settings"
-                      >Open Google Calendar settings</a
-                    >
                   </div>
 
                   <div class="integration-credentials" data-credentials>
-                    <div class="integration-token" data-token>
-                      <span class="integration-token__label"
-                        >Google account</span
-                      >
-                      <strong data-token-account>Not connected</strong>
-                      <span
-                        class="integration-token__scopes"
-                        data-token-scopes
-                      ></span>
-                    </div>
 
                     <div class="integration-fields">
                       <div
@@ -963,19 +884,12 @@
                           class="integration-field__input"
                           id="integration-google-sheets-clientId"
                           name="clientId"
-                          type="text"
+                          type="password"
                           autocomplete="off"
                           spellcheck="false"
                           placeholder="Enter a new client ID"
-                          aria-describedby="integration-google-sheets-clientId-help"
                           data-secret-input
                         />
-                        <p
-                          class="field-note integration-field__help"
-                          id="integration-google-sheets-clientId-help"
-                        >
-                          Shared with Google Calendar.
-                        </p>
                       </div>
                       <div
                         class="field integration-field"
@@ -997,7 +911,6 @@
                             spellcheck="false"
                             autocapitalize="off"
                             placeholder="Enter a new client secret"
-                            aria-describedby="integration-google-sheets-clientSecret-help"
                             data-secret-input
                           />
                           <button
@@ -1010,12 +923,6 @@
                             Show
                           </button>
                         </div>
-                        <p
-                          class="field-note integration-field__help"
-                          id="integration-google-sheets-clientSecret-help"
-                        >
-                          Shared with Google Calendar.
-                        </p>
                       </div>
                     </div>
 
@@ -1025,12 +932,12 @@
                         type="button"
                         data-action="test"
                       >
-                        Test
+                        Validate
                       </button>
                       <button
                         class="btn btn--primary btn--sm"
                         type="button"
-                        data-action="save"
+                        data-action="save" disabled
                       >
                         Save
                       </button>
@@ -1071,9 +978,9 @@
             >
               <header class="panel__head settings-card__head">
                 <div class="settings-card__identity">
-                  <h2 id="security-settings-title">Security settings</h2>
+                  <h2 id="security-settings-title">reCAPTCHA</h2>
                   <p class="panel__sub">
-                    Protection against automated and unauthorized access.
+                    Enable bot verification on login and registration forms.
                   </p>
                 </div>
 
@@ -1088,7 +995,7 @@
                     type="button"
                     aria-expanded="false"
                     aria-controls="integration-recaptcha-body"
-                    aria-label="Toggle Security settings"
+                    aria-label="Toggle reCAPTCHA"
                     data-card-trigger
                   >
                     <svg
@@ -1109,15 +1016,6 @@
                 inert
               >
                 <div class="settings-card__inner">
-                  <div class="settings-provider" id="integration-recaptcha">
-                    <div class="settings-provider__body">
-                      <strong>Google reCAPTCHA</strong>
-                      <p>
-                        Enable bot verification on login and registration forms.
-                      </p>
-                    </div>
-                  </div>
-
                   <div class="integration-credentials" data-credentials>
                     <div class="integration-fields">
                       <div class="field integration-field" data-field="siteKey">
@@ -1131,7 +1029,7 @@
                           class="integration-field__input"
                           id="integration-recaptcha-siteKey"
                           name="siteKey"
-                          type="text"
+                          type="password"
                           autocomplete="off"
                           spellcheck="false"
                           placeholder="Enter a site key"
@@ -1188,12 +1086,12 @@
                         type="button"
                         data-action="test"
                       >
-                        Test
+                        Validate
                       </button>
                       <button
                         class="btn btn--primary btn--sm"
                         type="button"
-                        data-action="save"
+                        data-action="save" disabled
                       >
                         Save
                       </button>

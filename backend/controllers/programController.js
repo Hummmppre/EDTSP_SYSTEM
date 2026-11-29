@@ -257,7 +257,7 @@ const createProgram = async (req, res) => {
             });
         }
 
-        const program = await Program.create({
+        const programInput = {
             name: programName,
             description: String(description).trim(),
             duration: duration === undefined ? "" : String(duration).trim(),
@@ -266,9 +266,10 @@ const createProgram = async (req, res) => {
             fee: Number(fee),
             status: "Open",
             createdBy: req.user.id
-        });
+        };
 
         if (!batchInput) {
+            const program = await Program.create(programInput);
             realtime.notifyProgramCreated();
             return res.status(201).json({
                 success: true,
@@ -278,13 +279,10 @@ const createProgram = async (req, res) => {
         }
 
         try {
-            const batch = await Batch.create({
-                program: program._id,
-                label: batchInput.label,
-                slotCapacity: batchInput.slotCapacity,
-                intakeDate: batchInput.intakeDate,
-                filledCount: 0,
-                status: "Open"
+            const { program, batch } = await mongoose.connection.transaction(async session => {
+                const [program] = await Program.create([programInput], { session });
+                const [batch] = await Batch.create([{ ...batchInput, program: program._id, filledCount: 0, status: "Open" }], { session });
+                return { program, batch };
             });
 
             realtime.notifyProgramCreated();
@@ -296,16 +294,7 @@ const createProgram = async (req, res) => {
             });
 
         } catch (batchError) {
-            // The first batch is part of the same save: do not leave a
-            // program behind that the administrator cannot see the result of.
-            try {
-                await Program.deleteOne({ _id: program._id });
-            } catch (rollbackError) {
-                console.error(
-                    `Failed to roll back program ${program._id} after first batch error:`,
-                    rollbackError
-                );
-            }
+
 
             if (batchError && batchError.code === 11000) {
                 return res.status(409).json({
@@ -383,7 +372,7 @@ const updateProgram = async (req, res) => {
             });
         }
 
-        const previousStatus = program.status;
+
         const { name, description, duration, startDate, eligibility, fee, status } =
             req.body || {};
         const updates = {};
@@ -463,11 +452,25 @@ const updateProgram = async (req, res) => {
             updates.status = status;
         }
 
-        const updated = await Program.findOneAndUpdate(
+        const saveProgram = session => Program.findOneAndUpdate(
             { _id: program._id, ...versionFilter(expectedVersion.value) },
             { $set: updates, $inc: { __v: 1 } },
-            { new: true, runValidators: true }
+            { new: true, runValidators: true, session }
         );
+        let closedBatchCount = 0;
+        const updated = status === "Closed"
+            ? await mongoose.connection.transaction(async session => {
+                const parent = await saveProgram(session);
+                if (!parent) return null;
+                const result = await Batch.updateMany(
+                    { program: parent._id, status: "Open" },
+                    { $set: { status: "Closed" }, $inc: { __v: 1 } },
+                    { session }
+                );
+                closedBatchCount = result.modifiedCount;
+                return parent;
+            })
+            : await saveProgram(null);
 
         if (!updated) {
             const current = await Program.findById(program._id).lean();
@@ -478,43 +481,7 @@ const updateProgram = async (req, res) => {
             });
         }
 
-        let closedBatchCount = 0;
 
-        if (status === "Closed") {
-            try {
-                const result = await Batch.updateMany(
-                    { program: updated._id, status: "Open" },
-                    {
-                        $set: { status: "Closed" },
-                        $inc: { __v: 1 }
-                    }
-                );
-
-                closedBatchCount = result.modifiedCount || 0;
-
-            } catch (batchError) {
-                console.error("Close program batches error:", batchError);
-
-                try {
-                    // Restore the stored status and advance the counter, so a
-                    // reader can never keep a version that predates the revert.
-                    await Program.updateOne(
-                        { _id: updated._id },
-                        {
-                            $set: { status: previousStatus },
-                            $inc: { __v: 1 }
-                        }
-                    );
-                } catch (revertError) {
-                    console.error("Revert program status error:", revertError);
-                }
-
-                return res.status(500).json({
-                    success: false,
-                    message: "Unable to close this program."
-                });
-            }
-        }
 
         return res.status(200).json({
             success: true,
@@ -585,15 +552,18 @@ const createBatch = async (req, res) => {
         }
 
         // An open batch under a closed program can never be seen by trainees.
-        const batchStatus = program.status === "Open" ? "Open" : "Closed";
-
-        const batch = await Batch.create({
-            program: program._id,
-            label: String(label).trim(),
-            slotCapacity: Number(slotCapacity),
-            intakeDate: intake.date,
-            status: batchStatus
+        const batch = await mongoose.connection.transaction(async session => {
+            // Make child insertion contend with parent deletion/closure.
+            const parent = await Program.findOneAndUpdate({ _id: program._id }, { $inc: { __v: 1 } }, { new: true, session });
+            if (!parent) return null;
+            const [created] = await Batch.create([{
+                program: parent._id, label: String(label).trim(), slotCapacity: Number(slotCapacity),
+                intakeDate: intake.date, status: parent.status
+            }], { session });
+            return created;
         });
+        if (!batch) return res.status(404).json({ success: false, message: "Program not found." });
+        const batchStatus = batch.status;
 
         return res.status(201).json({
             success: true,
@@ -700,25 +670,24 @@ const updateBatch = async (req, res) => {
                 });
             }
 
-            if (status === "Open") {
-                const program = await Program.findById(batch.program);
-
-                if (!program || program.status !== "Open") {
-                    return res.status(409).json({
-                        success: false,
-                        message: "Reopen the program before opening this batch."
-                    });
-                }
-            }
 
             updates.status = status;
         }
 
-        const updated = await Batch.findOneAndUpdate(
+        const saveBatch = session => Batch.findOneAndUpdate(
             { _id: batch._id, ...versionFilter(expectedVersion.value) },
             { $set: updates, $inc: { __v: 1 } },
-            { new: true, runValidators: true }
+            { new: true, runValidators: true, session }
         );
+        const updated = status === "Open"
+            ? await mongoose.connection.transaction(async session => {
+                const saved = await saveBatch(session);
+                if (!saved) return null;
+                const parent = await Program.updateOne({ _id: saved.program, status: "Open" }, { $inc: { __v: 1 } }, { session });
+                if (!parent.matchedCount) throw Object.assign(new Error("Reopen the program before opening this batch."), { parentClosed: true });
+                return saved;
+            })
+            : await saveBatch(null);
 
         if (!updated) {
             const current = await Batch.findById(batch._id).lean();
@@ -743,6 +712,7 @@ const updateBatch = async (req, res) => {
             });
         }
 
+        if (error.parentClosed) return res.status(409).json({ success: false, message: error.message });
         console.error("Update batch error:", error);
 
         return res.status(500).json({
@@ -759,33 +729,30 @@ async function deleteProgram(req, res) {
     }
 
     try {
-        const linked = await Promise.all(
-            [
-                Batch.exists({ program: id, filledCount: { $gt: 0 } }),
-                Payment.exists({ program: id }),
-                TrainingApplication.exists({ program: id })
-            ]
-        );
-        if (linked.some(Boolean)) {
+        const expected = readExpectedVersion(req.body);
+        if (expected.invalid) return res.status(400).json({ success: false, message: "A valid version is required." });
+        const outcome = await mongoose.connection.transaction(async session => {
+            const parent = await Program.findOne({ _id: id }).session(session);
+            if (!parent) return { missing: true };
+            if (currentVersionOf(parent) !== expected.value) return { stale: parent };
+            if (await Batch.exists({ program: id, filledCount: { $gt: 0 } }).session(session) ||
+                await Payment.exists({ program: id }).session(session) ||
+                await TrainingApplication.exists({ program: id }).session(session)) return { linked: true };
+            const result = await Program.deleteOne({ _id: id, ...versionFilter(expected.value) }, { session });
+            if (!result.deletedCount) return { stale: parent };
+            await Batch.deleteMany({ program: id }, { session });
+            return {};
+        });
+        if (outcome.missing) return res.status(404).json({ success: false, message: "Program not found." });
+        if (outcome.stale) return sendVersionConflict(res, { currentVersion: currentVersionOf(outcome.stale) });
+        if (outcome.linked) {
             return res.status(409).json({
                 success: false,
                 message: "This program has filled slots, applications, or payments and cannot be deleted. Close it instead to keep its history."
             });
         }
 
-        if (!await Program.exists({ _id: id })) {
-            return res.status(404).json({ success: false, message: "Program not found." });
-        }
 
-        await Batch.deleteMany({ program: id, filledCount: 0 });
-        if (await Batch.exists({ program: id })) {
-            return res.status(409).json({ success: false, message: "The program still has batches that could not be removed. Refresh and try again." });
-        }
-
-        const result = await Program.deleteOne({ _id: id });
-        if (!result.deletedCount) {
-            return res.status(404).json({ success: false, message: "Program not found." });
-        }
         realtime.notifyProgramDeleted();
         return res.json({ success: true, message: "Program deleted." });
     } catch (error) {
@@ -803,12 +770,19 @@ async function deleteBatch(req, res) {
         success: false, message: "This batch is in use and cannot be deleted. Close it instead to keep its history."
     });
     try {
-        if (await TrainingApplication.exists({ batch: id })) return inUse();
-        const result = await Batch.deleteOne({ _id: id, filledCount: 0 });
-        if (!result.deletedCount) {
-            if (await Batch.exists({ _id: id })) return inUse();
-            return res.status(404).json({ success: false, message: "Batch not found." });
-        }
+        const expected = readExpectedVersion(req.body);
+        if (expected.invalid) return res.status(400).json({ success: false, message: "A valid version is required." });
+        const outcome = await mongoose.connection.transaction(async session => {
+            const batch = await Batch.findById(id).session(session);
+            if (!batch) return { missing: true };
+            if (currentVersionOf(batch) !== expected.value) return { stale: batch };
+            if (batch.filledCount || await TrainingApplication.exists({ batch: id }).session(session)) return { linked: true };
+            const result = await Batch.deleteOne({ _id: id, filledCount: 0, ...versionFilter(expected.value) }, { session });
+            return result.deletedCount ? {} : { linked: true };
+        });
+        if (outcome.missing) return res.status(404).json({ success: false, message: "Batch not found." });
+        if (outcome.stale) return sendVersionConflict(res, { currentVersion: currentVersionOf(outcome.stale) });
+        if (outcome.linked) return inUse();
         realtime.notifyBatchDeleted();
         return res.json({ success: true, message: "Batch deleted." });
     } catch (error) {

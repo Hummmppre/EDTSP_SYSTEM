@@ -1,4 +1,5 @@
 const Payment = require("../models/Payment");
+const { currentVersionOf } = require("../lib/versioning");
 const {
     buildPaymentAccounts,
     deriveStatus,
@@ -38,6 +39,7 @@ const getMyPayments = async (req, res) => {
             accounts,
             payments: payments.map(payment => ({
                 id: String(payment._id),
+                version: currentVersionOf(payment),
                 receiptNumber: payment.receiptNumber,
                 programName: payment.program ? payment.program.name : "",
                 amount: roundMoney(payment.amount),

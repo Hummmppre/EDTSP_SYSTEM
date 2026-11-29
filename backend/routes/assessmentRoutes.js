@@ -13,7 +13,10 @@ const {
     getAllAssessments,
     getAllTrainees,
     gradeAssessment,
+    updateAssessmentDetails,
     deleteAssessment,
+    deleteAssessmentAssignment,
+    deleteAssessmentAttachment,
     getAssessmentAttachment
 } = require("../controllers/assessmentAdminController");
 
@@ -63,6 +66,15 @@ router.post(
 );
 router.get("/", protect, adminOnly, getAllAssessments);
 router.get("/:id/attachment", protect, getAssessmentAttachment);
+router.delete("/:id/attachment/:fileId", apiWriteLimiter, protect, adminOnly, deleteAssessmentAttachment);
+router.patch(
+    "/:id/details",
+    apiWriteLimiter,
+    protect,
+    adminOnly,
+    receiveAssessmentAttachment,
+    updateAssessmentDetails
+);
 router.put(
     "/:id/grade",
     apiWriteLimiter,
@@ -70,6 +82,7 @@ router.put(
     adminOnly,
     gradeAssessment
 );
+router.delete("/:id/assignment", apiWriteLimiter, protect, adminOnly, deleteAssessmentAssignment);
 router.delete(
     "/:id",
     apiWriteLimiter,

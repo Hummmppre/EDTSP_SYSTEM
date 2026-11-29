@@ -3,6 +3,7 @@
   const token =
     localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
 
+  let profileVersion;
   const elements = {
     profileForm: document.getElementById("adminProfileForm"),
     firstName: document.getElementById("adminFirstName"),
@@ -83,6 +84,7 @@
     try {
       const data = await request("/profile");
       const profile = data.profile;
+      profileVersion = profile.version;
 
       elements.firstName.value = profile.firstName || "";
       elements.lastName.value = profile.lastName || "";
@@ -103,11 +105,13 @@
 
     try {
       const data = await request("/profile", "PATCH", {
+        version: profileVersion,
         firstName: elements.firstName.value,
         lastName: elements.lastName.value,
       });
 
       elements.profileMessage.textContent = data.message || "Profile updated.";
+      profileVersion = data.profile.version;
       setAdminName(data.profile.firstName, data.profile.lastName);
       syncAdminAvatars(data.profile.firstName, data.profile.lastName);
     } catch (error) {
@@ -123,11 +127,13 @@
 
     try {
       const data = await request("/profile/password", "PATCH", {
+        version: profileVersion,
         currentPassword: elements.currentPassword.value,
         newPassword: elements.newPassword.value,
         confirmPassword: elements.confirmPassword.value,
       });
 
+      profileVersion = data.version;
       elements.passwordForm.reset();
       elements.passwordMessage.textContent =
         data.message || "Password updated.";
@@ -230,6 +236,8 @@
 
       const formData = new FormData();
 
+      if (profileVersion === undefined) return setAvatarMessages("", "Reload your profile first.");
+      formData.append("version", profileVersion);
       formData.append("avatar", pendingAvatarFile);
 
       avatarSave.disabled = true;
@@ -256,6 +264,7 @@
           );
         }
 
+        profileVersion = data.version;
         const previewUrl = pendingAvatarPreviewUrl;
 
         pendingAvatarPreviewUrl = null;

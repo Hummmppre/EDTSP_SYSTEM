@@ -4,6 +4,8 @@
    ground, fixed collapsible rail, soft-shadow cards. See DESIGN.md.
    ========================================================================== */
 
+@import url("scrollbars.css");
+
 /* ---------- Fonts (self-hosted, variable) ---------- */
 
 @font-face {
@@ -1647,10 +1649,17 @@ svg {
   box-shadow: 0 0 0 3px rgba(35, 82, 49, 0.12);
 }
 
+#paymentTableBody tr[data-account-id] { cursor: pointer; }
+#paymentTableBody tr[data-account-id]:is(:hover, :focus-within) { background: var(--surface-2); }
+#transactionTableBody tr[data-transaction-id] { cursor: pointer; }
+#transactionTableBody tr[data-transaction-id]:is(:hover, :focus-within) { background: var(--surface-2); }
+.payment-record-name { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
+.payment-record-name:focus-visible { outline: 2px solid var(--maroon); outline-offset: 2px; }
+
 .table-wrap {
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+
 }
 
 .data-table {
@@ -2363,10 +2372,21 @@ svg {
   background: var(--paper-2);
 }
 
-.segmented input {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--field);
+.field .segmented input[type="radio"] {
+  appearance: auto;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--maroon);
+  box-shadow: none;
+}
+
+.field .segmented input[type="radio"]:focus-visible {
+  outline: 2px solid var(--maroon);
+  outline-offset: 2px;
 }
 
 /* ---------- Admin lists ---------- */
@@ -4781,7 +4801,23 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   border-color: var(--line-2);
 }
 
+/* Confirmations stay centered even when mobile edit forms use bottom sheets. */
+.admin-modal:is([id$="ConfirmModal"], [id^="delete"][id$="Modal"], #adminLogoutModal, #integrationClearModal) {
+  align-items: center;
+  padding: 16px;
+}
+
+.admin-modal:is([id$="ConfirmModal"], [id^="delete"][id$="Modal"], #adminLogoutModal, #integrationClearModal) > .admin-modal-content {
+  max-height: min(88svh, 820px);
+  border-radius: var(--r-xl);
+}
+
 .destructive-confirm {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-height: calc(100% - 32px);
+  overflow: auto;
   box-sizing: border-box;
   width: min(460px, calc(100% - 32px));
   padding: 24px;
@@ -5302,6 +5338,32 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   margin-top: 6px;
 }
 
+/* Shared rhythm for every integration card body: fields stay in one column
+   and no field carries extra bottom margin. */
+.integration-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.integration-fields .integration-field {
+  margin-bottom: 0;
+}
+
+.integration-field__help {
+  margin-top: 0;
+}
+
+.integration-credentials {
+  gap: 14px;
+  margin-top: 0;
+  padding-top: 14px;
+}
+
+/* The generated "enter only the values" note is the first body row. */
+.integration-credentials > .field-note:first-child {
+  margin: 0;
+}
+
 .settings-provider {
   display: flex;
   align-items: center;
@@ -5345,6 +5407,67 @@ a.ledger__cell.kpi-card--featured:focus-visible {
 .settings-provider + .integration-credentials,
 .settings-panel__notice + .integration-credentials {
   margin-top: 0;
+}
+
+/* ---------- Google account control (page header) ---------- */
+
+.google-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.google-account__meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  text-align: right;
+}
+
+.google-account__label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.google-account__status,
+.google-account__warning,
+.google-account__notice {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.google-account__warning {
+  color: #a4262c;
+}
+
+.google-account__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .google-account,
+  .google-account__actions {
+    width: 100%;
+  }
+
+  .google-account {
+    justify-content: flex-start;
+  }
+
+  .google-account__meta {
+    text-align: left;
+  }
 }
 
 /* ---------- Collapsible settings cards ---------- */
@@ -5427,6 +5550,8 @@ a.ledger__cell.kpi-card--featured:focus-visible {
 
 /* The head's rule and trailing space belong to the open body. */
 .settings-card .panel__head {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
   transition:
     margin-bottom 260ms var(--ease-out),
     padding-bottom 260ms var(--ease-out),
@@ -5444,8 +5569,8 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 12px 0 14px;
+  gap: 8px;
+  padding: 0 0 12px;
 }
 
 .settings-card__connection .settings-panel__status {
@@ -5466,6 +5591,17 @@ a.ledger__cell.kpi-card--featured:focus-visible {
     margin-top: 8px;
     margin-inline-start: auto;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 600px) {
+  .settings-card .settings-card__head {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .settings-card__head .settings-panel__controls {
+    margin-top: 0;
   }
 }
 
@@ -5891,12 +6027,16 @@ a.ledger__cell.kpi-card--featured:focus-visible {
 
 /* Clickable table rows open the record shown in the row. */
 #traineeTableBody tr[data-user-id],
-#applicationRows tr[data-application-id] {
+#applicationRows tr[data-application-id],
+#cowTableBody tr[data-cow-id],
+#activityTableBody tr[data-activity-id] {
   cursor: pointer;
 }
 
 #traineeTableBody tr[data-user-id]:focus-visible,
-#applicationRows tr[data-application-id]:focus-visible {
+#applicationRows tr[data-application-id]:focus-visible,
+#cowTableBody tr[data-cow-id]:focus-visible,
+#activityTableBody tr[data-activity-id]:focus-visible {
   outline: 2px solid var(--maroon);
   outline-offset: -2px;
 }
@@ -5919,6 +6059,66 @@ a.ledger__cell.kpi-card--featured:focus-visible {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.assessment-detail--with-files > .admin-modal-content {
+  max-width: 1050px;
+}
+
+.assessment-detail--with-files #assessmentDetailBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 30%);
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.assessment-detail__main,
+.assessment-detail__work {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assessment-detail__work {
+  padding: 1rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.assessment-detail__work .assessment-detail__block { margin-top: 0; }
+.assessment-detail__work .btn { margin-top: .75rem; }
+
+.trainee-assessment-summary .ledger__cell { padding: .75rem 1rem; }
+.trainee-assessment-summary .ledger__value { font-size: 1.25rem; }
+.trainee-assessment-summary .ledger__note { display: none; }
+.trainee-assessment-help > summary { display: list-item; cursor: pointer; font-weight: 600; }
+
+.assessment-list-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .45rem 1rem;
+  width: 100%;
+  margin: .5rem 0;
+  padding: .85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.assessment-list-card:hover { background: var(--surface-2); }
+.assessment-list-card:focus-visible { outline: 2px solid var(--maroon); outline-offset: 2px; }
+.assessment-list-card > span:last-child { justify-self: end; color: var(--maroon); }
+.assessment-list-card__meta { color: var(--muted); font-size: .875rem; }
+
+@media (max-width: 680px) {
+  .assessment-detail--with-files #assessmentDetailBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .assessment-detail__block {

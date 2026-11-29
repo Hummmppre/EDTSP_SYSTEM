@@ -366,14 +366,6 @@
 
               <button
                 class="btn btn--ghost"
-                id="exportBtn"
-                type="button"
-              >
-                Export CSV
-              </button>
-
-              <button
-                class="btn btn--ghost"
                 type="button"
                 data-google-sheets-export="applications"
               >
@@ -492,8 +484,8 @@
           <form id="decisionForm" style="margin-top: 20px">
             <div class="form-grid">
               <div class="field field--full">
-                <span class="field__label">Decision</span>
-                <div class="segmented">
+                <span class="field__label" id="decisionLabel">Decision</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="decisionLabel" aria-describedby="decisionHint">
                   <label>
                     <input
                       type="radio"
@@ -508,7 +500,7 @@
                     <span>Reject</span>
                   </label>
                 </div>
-                <p class="field__hint">
+                <p class="field__hint" id="decisionHint">
                   Approving claims a slot in the chosen batch and activates
                   enrolment. This decision cannot be undone.
                 </p>

@@ -20,7 +20,7 @@ The API runs on `http://localhost:5000` by default.
 | `MONGODB_URI` | MongoDB connection string |
 | `JWT_SECRET` | Secret used to sign login tokens |
 | `BREVO_API_KEY` | Brevo transactional email API key |
-| `INTEGRATION_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters) used to encrypt credentials saved from System settings |
+| `INTEGRATION_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters) used to encrypt credentials saved from System settings and the connected Google account refresh token |
 | `MAIL_FROM` | Sender identity, e.g. `Esperon Dairy Training Student Portal <no-reply@example.com>` |
 | `GOOGLE_CLIENT_ID` | Google Sign-In OAuth client ID |
 | `RECAPTCHA_SECRET_KEY` | reCAPTCHA secret key (env fallback) |
@@ -144,8 +144,30 @@ Register the same redirect URI under **Authorized redirect URIs** in the Google
 Cloud console, otherwise Google rejects the connect request with
 `redirect_uri_mismatch`.
 
-The refresh token is stored in MongoDB (`googlecalendarcredentials`); a token
-supplied through `GOOGLE_CALENDAR_REFRESH_TOKEN` takes precedence.
+The refresh token is stored encrypted in MongoDB (`googlecalendarcredentials`)
+with the `google-account` AES-256-GCM envelope, and one account is shared by
+Google Calendar and Google Sheets. Administrators connect it once from the
+**Google account** control in the System settings page header.
+
+`INTEGRATION_ENCRYPTION_KEY` is required to connect or disconnect. With no key,
+`GET /api/integrations/google-calendar/connect` and
+`POST /api/integrations/google-calendar/disconnect` return `503` and the header
+control is disabled. The token is never stored in plaintext.
+
+Existing plaintext tokens must be migrated once after deploying:
+
+```bash
+cd backend
+node scripts/migrateGoogleTokenEncryption.js --dry-run
+node scripts/migrateGoogleTokenEncryption.js
+```
+
+The script is idempotent, refuses to run without a valid key, and never logs the
+token. Until it runs, a plaintext token is not read, so the connection reports
+as disconnected. A database token takes precedence over
+`GOOGLE_CALENDAR_REFRESH_TOKEN`; the environment value is used only when no
+database token exists.
+
 `GET /api/integrations/google-calendar/status` verifies the stored token, so a
 revoked connection is reported as disconnected with `needsReconnect: true`.
 `POST /api/integrations/google-calendar/sync` (admin) backfills up to 100 pending

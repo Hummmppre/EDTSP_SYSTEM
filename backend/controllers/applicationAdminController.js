@@ -3,7 +3,9 @@ const mongoose = require("mongoose");
 const TrainingApplication = require("../models/TrainingApplication");
 const TraineeProfile = require("../models/TraineeProfile");
 const Batch = require("../models/Batch");
-const { assignTraineeId } = require("../lib/traineeId");
+const { nextTraineeId } = require("../lib/traineeId");
+const { expectedVersion, conflict, updateOpen } = require("./applicationVersion");
+const { versionFilter } = require("../lib/versioning");
 const { sendApplicationDecision } = require("../lib/mailer");
 const { streamDocumentFile, MESSAGES } = require("../lib/documentUpload");
 const { notifyRecordUpdated } = require("../lib/realtime");
@@ -21,22 +23,11 @@ const OPEN_STATUSES = ["Submitted", "Under review"];
 // A batch slot is only taken by an approved application, so the stored count is
 // always derived from them. Recounting (instead of subtracting one) also heals
 // counts that drifted before this rule was enforced.
-async function syncBatchFilledCount(batchId) {
+async function syncBatchFilledCount(batchId, session) {
     if (!batchId) return;
 
-    try {
-        const approved = await TrainingApplication.countDocuments({
-            batch: batchId,
-            status: "Approved"
-        });
-
-        await Batch.updateOne(
-            { _id: batchId },
-            { $set: { filledCount: approved }, $inc: { __v: 1 } }
-        );
-    } catch (error) {
-        console.error("Batch filled count sync error:", error);
-    }
+    const approved = await TrainingApplication.countDocuments({ batch: batchId, status: "Approved" }).session(session);
+    await Batch.updateOne({ _id: batchId }, { $set: { filledCount: approved }, $inc: { __v: 1 } }, { session });
 }
 
 function escapeRegex(value) {
@@ -178,7 +169,8 @@ const getApplication = async (req, res) => {
 
 // ADMIN: Approve or reject an application
 const decideApplication = async (req, res) => {
-    let claimedBatchId = null;
+    const version = expectedVersion(req, res);
+    if (version === null) return;
     let approvedProfile = null;
 
     try {
@@ -212,28 +204,13 @@ const decideApplication = async (req, res) => {
             });
         }
 
-        const application = await TrainingApplication.findById(req.params.id)
-            .populate("program", "name")
-            .populate("batch", "label slotCapacity filledCount status");
-
-        if (!application) {
-            return res.status(404).json({
-                success: false,
-                message: "Application not found."
-            });
-        }
-
-        if (!OPEN_STATUSES.includes(application.status)) {
-            return res.status(409).json({
-                success: false,
-                message: "This application has already been decided or withdrawn."
-            });
-        }
-
-        application.publicNote = String(publicNote || "").trim();
-        application.internalNote = String(internalNote || "").trim();
-        application.reviewer = req.user.id;
-        application.decidedAt = new Date();
+        const filter = { _id: req.params.id };
+        const application = await mongoose.connection.transaction(async session => {
+            const application = await updateOpen(filter, version, {
+                status: decision, openApplication: false, reviewer: req.user.id, decidedAt: new Date(),
+                publicNote: String(publicNote || "").trim(), internalNote: String(internalNote || "").trim()
+            }, session).populate("program", "name").populate("batch", "label");
+            if (!application) return null;
 
         if (decision === "Approved") {
             // Atomic claim: two admins approving at once cannot oversell a batch.
@@ -244,27 +221,19 @@ const decideApplication = async (req, res) => {
                     $expr: { $lt: ["$filledCount", "$slotCapacity"] }
                 },
                 { $inc: { filledCount: 1, __v: 1 } },
-                { new: true }
+                { new: true, session }
             );
-
-            if (!batch) {
-                return res.status(409).json({
-                    success: false,
-                    message: "This batch is already full. Close the batch or move the applicant to another batch."
-                });
-            }
-
-            claimedBatchId = batch._id;
+            if (!batch) throw Object.assign(new Error("This batch is full or closed."), { batchUnavailable: true });
 
             // Create the profile first so a new record starts at __v 0; the
             // enrollment write is then a normal update that increments it.
             await TraineeProfile.findOneAndUpdate(
                 { user: application.user },
                 { $setOnInsert: { user: application.user } },
-                { upsert: true, setDefaultsOnInsert: true }
+                { upsert: true, setDefaultsOnInsert: true, session }
             );
 
-            await TraineeProfile.findOneAndUpdate(
+            approvedProfile = await TraineeProfile.findOneAndUpdate(
                 { user: application.user },
                 {
                     $set: {
@@ -276,26 +245,16 @@ const decideApplication = async (req, res) => {
                     },
                     $inc: { __v: 1 }
                 },
-                { new: true, runValidators: true }
+                { new: true, runValidators: true, session }
             );
-
-            // The trainee already has an ID from signup; keep it if so.
-            approvedProfile = await assignTraineeId(application.user);
-
-            application.status = "Approved";
-        } else {
-            application.status = "Rejected";
+            if (!approvedProfile.traineeId) {
+                approvedProfile.traineeId = await nextTraineeId(0, session);
+                await approvedProfile.save({ session });
+            }
         }
-
-        // The application is no longer "open", so it drops out of the unique
-        // partial index and the trainee may apply again if rejected.
-        application.openApplication = false;
-
-        await application.save();
-
-        if (application.status === "Approved") {
-            await syncBatchFilledCount(application.batch);
-        }
+            return application;
+        });
+        if (!application) return await conflict(res, filter);
 
         if (approvedProfile) {
             notifyRecordUpdated({
@@ -325,17 +284,7 @@ const decideApplication = async (req, res) => {
         });
 
     } catch (error) {
-        // Undo the claimed slot so batch counts never drift from approvals.
-        if (claimedBatchId) {
-            try {
-                await Batch.updateOne(
-                    { _id: claimedBatchId },
-                    { $inc: { filledCount: -1, __v: 1 } }
-                );
-            } catch (rollbackError) {
-                console.error("Batch slot rollback failed:", rollbackError);
-            }
-        }
+        if (error.batchUnavailable) return res.status(409).json({ success: false, message: error.message });
 
         console.error("Decide application error:", error);
 
@@ -348,6 +297,8 @@ const decideApplication = async (req, res) => {
 
 // ADMIN: Permanently remove an application record
 const deleteApplication = async (req, res) => {
+    const version = expectedVersion(req, res);
+    if (version === null) return;
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({
@@ -356,22 +307,14 @@ const deleteApplication = async (req, res) => {
             });
         }
 
-        const application = await TrainingApplication.findById(req.params.id);
-
-        if (!application) {
-            return res.status(404).json({
-                success: false,
-                message: "Application not found."
-            });
-        }
-
-        const deletedBatchId = application.batch;
-
-        await application.deleteOne();
+        const filter = { _id: req.params.id };
+        const result = await mongoose.connection.transaction(async session => {
+            const application = await TrainingApplication.findOneAndDelete({ ...filter, ...versionFilter(version) }, { session });
+            if (!application) return null;
 
         // Removing an approved application frees its slot; the recount keeps the
         // batch equal to the number of trainees still approved in it.
-        await syncBatchFilledCount(deletedBatchId);
+        if (application.status === "Approved") await syncBatchFilledCount(application.batch, session);
 
         // Every trainee picker (assessments, cow assignments, record payment)
         // reads the profile's enrolment, not the application, so a deleted
@@ -379,14 +322,12 @@ const deleteApplication = async (req, res) => {
         // hidden from the payment ledger; the Payment documents stay for
         // audit. A trainee with another approved application is untouched.
         let profile = null;
-        let selectorWarning = null;
 
-        if (application.user) {
-            try {
+
+            if (application.user) {
                 const remainingApproved = await TrainingApplication.countDocuments({
-                    user: application.user,
-                    status: "Approved"
-                });
+                    user: application.user, status: "Approved"
+                }).session(session);
 
                 if (remainingApproved === 0) {
                     profile = await TraineeProfile.findOneAndUpdate(
@@ -398,16 +339,14 @@ const deleteApplication = async (req, res) => {
                             },
                             $inc: { __v: 1 }
                         },
-                        { new: true, runValidators: true }
+                        { new: true, runValidators: true, session }
                     );
                 }
-            } catch (retireError) {
-                console.error("Retire trainee after application delete error:", retireError);
-                selectorWarning =
-                    "The application was deleted, but this trainee could not be removed from the trainee lists. Set the enrolment status to Inactive in Trainees.";
-            }
         }
-
+            return { profile, application };
+        });
+        if (!result) return await conflict(res, filter);
+        const { profile, application } = result;
         if (profile) {
             notifyRecordUpdated({
                 resource: "trainee",
@@ -419,9 +358,7 @@ const deleteApplication = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: selectorWarning
-                ? `Application deleted. ${selectorWarning}`
-                : "Application deleted.",
+            message: "Application deleted.",
             id: String(application._id)
         });
 

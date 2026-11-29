@@ -11,31 +11,31 @@ document.addEventListener("DOMContentLoaded", () => {
   const cancelBtn = document.getElementById("cancelAssessment");
   const form = document.getElementById("assessmentForm");
 
-  async function viewAssessmentAttachment(assessment, button, kind = "brief") {
+  async function fetchAssessmentAttachment(assessment, kind = "brief", fileId) {
     const token =
       localStorage.getItem("edtspToken") ||
       sessionStorage.getItem("edtspToken");
 
-    // Open the tab before awaiting the fetch so the click still counts as a
-    // user gesture and the browser does not block the new tab.
+    const suffix = kind === "submission" ? "?kind=submission"
+      : fileId ? `?fileId=${encodeURIComponent(fileId)}` : "";
+    const response = await fetch(
+      `http://localhost:5000/api/assessments/${assessment._id}/attachment${suffix}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!response.ok) throw new Error("That attachment could not be opened.");
+    return response.blob();
+  }
+
+  async function viewAssessmentAttachment(assessment, button, kind = "brief", labelNode = button, fileId) {
+    // Open the tab before awaiting the fetch so the browser allows it.
     const viewer = window.open("", "_blank");
-    const label = button.textContent;
+    const label = labelNode.textContent;
 
     button.disabled = true;
-    button.textContent = "Opening…";
+    labelNode.textContent = "Opening…";
 
     try {
-      const suffix = kind === "submission" ? "?kind=submission" : "";
-      const response = await fetch(
-        `http://localhost:5000/api/assessments/${assessment._id}/attachment${suffix}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-
-      if (!response.ok) {
-        throw new Error("That attachment could not be opened.");
-      }
-
-      const url = URL.createObjectURL(await response.blob());
+      const url = URL.createObjectURL(await fetchAssessmentAttachment(assessment, kind, fileId));
 
       if (viewer && !viewer.closed) {
         viewer.location.href = url;
@@ -59,7 +59,7 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast(error.message || "That attachment could not be opened.", "error");
     } finally {
       button.disabled = false;
-      button.textContent = label;
+      if (labelNode.textContent === "Opening…") labelNode.textContent = label;
     }
   }
 
@@ -72,7 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!assessments || assessments.length === 0) {
       tableBody.innerHTML = `
             <tr>
-                <td colspan="7" class="text-center">
+                <td colspan="5" class="text-center">
                     No assessment records found.
                 </td>
             </tr>
@@ -106,8 +106,6 @@ document.addEventListener("DOMContentLoaded", () => {
       const row = document.createElement("tr");
 
       const values = [
-        assessment.assessmentTitle,
-        assessment.subject,
         trainee,
         score,
         date,
@@ -122,7 +120,7 @@ document.addEventListener("DOMContentLoaded", () => {
           cell.classList.add("name");
         }
 
-        if (index === 3) {
+        if (index === 1) {
           cell.classList.add("num");
         }
 
@@ -161,32 +159,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
       actionCell.appendChild(gradeButton);
 
-      if (assessment.attachment && assessment.attachment.fileId) {
-        const attachmentButton = document.createElement("button");
-
-        attachmentButton.type = "button";
-        attachmentButton.className = "btn-grade";
-        attachmentButton.textContent = "View file";
-        attachmentButton.title = assessment.attachment.filename || "Attachment";
-        attachmentButton.style.marginLeft = "8px";
-        attachmentButton.style.cursor = "pointer";
-        attachmentButton.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-
-          viewAssessmentAttachment(assessment, attachmentButton);
-        });
-
-        actionCell.appendChild(attachmentButton);
-      }
 
       row.appendChild(actionCell);
 
       tableBody.appendChild(row);
     });
 
-    // Keep the active search/status filter applied after a re-render.
-    filterAssessments();
+
+
   }
 
   // Load assessment records and update dashboard summary
@@ -222,13 +202,14 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("averageScore").textContent =
         `${summary.averageScore}%`;
 
-      renderAssessmentTable(result.assessments);
+      assessmentView.update(result.assessments || []);
       console.log("Assessments loaded:", result.assessments);
       console.log("Assessment summary:", summary);
 
       return result.assessments || [];
     } catch (error) {
       console.error("Assessment loading error:", error);
+      assessmentView.fail();
 
       return null;
     }
@@ -427,7 +408,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function openGradeModal(assessment) {
     selectedAssessmentId = assessment._id;
-    selectedAssessmentVersion = assessment.version || 0;
+    selectedAssessmentVersion = assessment.version;
     selectedAssessmentRecord = assessment;
     clearFieldErrors(gradeForm);
 
@@ -627,7 +608,9 @@ document.addEventListener("DOMContentLoaded", () => {
         `http://localhost:5000/api/assessments/${assessment._id}`,
         {
           method: "DELETE",
+          body: JSON.stringify({ version: assessment.version }),
           headers: {
+            "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
         },
@@ -787,7 +770,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   loadTrainees();
-  loadAssessments();
+
 
   realtime?.onProgramOptionsInvalidated(loadTrainees);
   programSelect.addEventListener("change", () => fillBatchOptions());
@@ -844,41 +827,72 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Search and status filter for the assessment register
-  const searchInput = document.getElementById("assessmentSearch");
-  const statusFilter = document.getElementById("assessmentStatusFilter");
-  const tableBody = document.getElementById("assessmentTableBody");
-  const emptyState = document.getElementById("assessmentEmpty");
+  // Assignment grid and scoped records view
 
-  function filterAssessments() {
-    const search = searchInput.value.trim().toLowerCase();
-    const status = statusFilter.value;
-    let visible = 0;
-
-    Array.from(tableBody.rows).forEach((row) => {
-      const matchesSearch = row.textContent.toLowerCase().includes(search);
-      const badge = row.querySelector(".status-badge");
-      const matchesStatus =
-        status === "all" || (badge && badge.textContent.trim() === status);
-      const show = matchesSearch && matchesStatus;
-
-      row.style.display = show ? "" : "none";
-
-      if (show) visible += 1;
+  async function saveAssessmentDetails(id, details, attachment, cohort) {
+    const token = localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
+    const headers = { Authorization: `Bearer ${token}` };
+    let body;
+    if (attachment) {
+      body = new FormData();
+      // Multipart cannot represent null directly; the API treats an empty due date as unset.
+      for (const [key, value] of Object.entries(details)) body.append(key, value ?? "");
+      body.append("attachment", attachment);
+      body.append("cohort", JSON.stringify(cohort));
+    } else {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify({ ...details, cohort });
+    }
+    const response = await fetch(`http://localhost:5000/api/assessments/${encodeURIComponent(id)}/details`, {
+      method: "PATCH",
+      headers,
+      body,
     });
-
-    emptyState.hidden = visible !== 0;
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.message || "Unable to save assessment details.");
+    }
   }
 
-  searchInput.addEventListener("input", filterAssessments);
-  statusFilter.addEventListener("change", filterAssessments);
+  async function deleteAssignment(id, cohort) {
+    const token = localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
+    const response = await fetch(`http://localhost:5000/api/assessments/${encodeURIComponent(id)}/assignment`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ cohort }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.message || "Unable to delete this assessment.");
+    }
+  }
+
+  async function deleteAssessmentAttachment(id, fileId, cohort) {
+    const token = localStorage.getItem("edtspToken") || sessionStorage.getItem("edtspToken");
+    const response = await fetch(`http://localhost:5000/api/assessments/${encodeURIComponent(id)}/attachment/${encodeURIComponent(fileId)}`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ cohort }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.message || "Unable to remove this attachment.");
+    }
+    return (await response.json()).cohort;
+  }
+
+  const assessmentView = window.AssessmentAssignments.mount({
+    deleteAssignment, deleteAssessmentAttachment,
+    viewAssessmentAttachment, fetchAssessmentAttachment,
+    renderAssessmentTable, saveAssessmentDetails, refreshAssessments: loadAssessments,
+  });
+  loadAssessments();
+
 
   // Create assessment and save it to the backend
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const titleInput = document.getElementById("assessmentTitle");
-    const subjectInput = document.getElementById("assessmentSubject");
+
     const typeInput = document.getElementById("assessmentType");
     const totalScoreInput = document.getElementById("totalScore");
     const traineeSelection = document.getElementById("traineeSelection");
@@ -888,7 +902,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     [
       titleInput,
-      subjectInput,
+
       typeInput,
       totalScoreInput,
       traineeSelection,
@@ -915,11 +929,6 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    if (!subjectInput.value.trim()) {
-      setFieldError(subjectInput, "Enter the assessment subject.");
-      subjectInput.focus();
-      return;
-    }
 
     if (!typeInput.value) {
       setFieldError(typeInput, "Choose an assessment type.");
@@ -972,7 +981,7 @@ document.addEventListener("DOMContentLoaded", () => {
     formData.append("programId", programSelect.value);
     formData.append("batchId", batchSelect.value);
     formData.append("assessmentTitle", titleInput.value.trim());
-    formData.append("subject", subjectInput.value.trim());
+
     formData.append("assessmentType", typeInput.value);
     formData.append("totalScore", String(totalScore));
     formData.append(

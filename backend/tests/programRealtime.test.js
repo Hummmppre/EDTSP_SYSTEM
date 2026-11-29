@@ -12,14 +12,15 @@ test("program creation invalidates only after all requested writes succeed", asy
     const events = [];
     t.mock.method(realtime, "notifyProgramCreated", () => events.push("signal"));
     t.mock.method(Program, "exists", async () => false);
-    t.mock.method(Program, "create", async () => {
+    t.mock.method(Program.db, "transaction", callback => callback({}));
+    t.mock.method(Program, "create", async input => {
         events.push("program");
-        return { _id: "program-id" };
+        return Array.isArray(input) ? [{ _id: "program-id" }] : { _id: "program-id" };
     });
-    t.mock.method(Batch, "create", async ({ label }) => {
+    t.mock.method(Batch, "create", async ([{ label }]) => {
         events.push("batch");
         if (label === "Duplicate") throw Object.assign(new Error(), { code: 11000 });
-        return { _id: "batch-id", label, slotCapacity: 5, filledCount: 0 };
+        return [{ _id: "batch-id", label, slotCapacity: 5, filledCount: 0 }];
     });
     t.mock.method(Program, "deleteOne", async () => events.push("rollback"));
     const create = body => createProgram({ body, user: { id: "admin-id" } }, {
@@ -34,7 +35,7 @@ test("program creation invalidates only after all requested writes succeed", asy
     await create({ ...body, firstBatch });
     assert.deepEqual(events.splice(0), ["program", "batch", "signal", 201]);
     await create({ ...body, firstBatch: { ...firstBatch, label: "Duplicate" } });
-    assert.deepEqual(events.splice(0), ["program", "batch", "rollback", 409]);
+    assert.deepEqual(events.splice(0), ["program", "batch", 409]);
 });
 
 const browserScript = fs.readFileSync(path.join(__dirname, "../../frontend/js/realtime.js"), "utf8");

@@ -28,6 +28,7 @@ async function getSheetsStatus({ verify = false } = {}) {
     needsReconnect: connection.needsReconnect,
     reconnectReason: connection.reconnectReason,
     scopes: connection.scopes,
+    source: connection.source,
   };
 }
 
@@ -97,7 +98,7 @@ async function createExportSpreadsheet({ title, tabName, values }) {
     };
   } catch (error) {
     if (isDeadCredentialError(error)) {
-      await markConnectionInvalid();
+      await markConnectionInvalid(auth);
     }
 
     const friendly = new Error(googleErrorMessage(error));

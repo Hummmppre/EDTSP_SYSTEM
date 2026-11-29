@@ -82,7 +82,8 @@ function attachmentMetaFor(assessment, kind) {
 }
 
 function attachmentUrlFor(assessment, kind) {
-    const suffix = kind === "submission" ? "?kind=submission" : "";
+    const suffix = kind === "submission" ? "?kind=submission" : assessment.attachment?.fileId
+        ? `?fileId=${encodeURIComponent(assessment.attachment.fileId)}` : "";
     return `${ASSESSMENTS_BASE_URL}/${assessment._id}/attachment${suffix}`;
 }
 
@@ -197,7 +198,7 @@ function createAttachmentButtons(assessment, kind = "brief") {
     const viewButton = document.createElement("button");
     viewButton.type = "button";
     viewButton.className = "document-link";
-    viewButton.textContent = "View file";
+    viewButton.textContent = attachmentMeta?.filename || "Open attachment";
     viewButton.title =
         (attachmentMeta && attachmentMeta.filename) || "Assessment attachment";
     viewButton.addEventListener("click", () =>
@@ -261,16 +262,11 @@ function openSubmitAssessmentModal(assessment) {
 
     if (!modal || !form) return;
 
-    activeSubmissionAssessment = assessment;
+    activeSubmissionAssessment = { _id: assessment._id, version: assessment.version };
     form.reset();
 
     if (subtitle) {
-        subtitle.textContent = [
-            assessment.assessmentTitle || "Untitled assessment",
-            assessment.subject
-        ]
-            .filter(Boolean)
-            .join(" · ");
+        subtitle.textContent = assessment.assessmentTitle || "Untitled assessment";
     }
 
     if (summary) summary.textContent = "No file selected yet.";
@@ -358,6 +354,7 @@ function setupSubmitAssessmentModal() {
         try {
             const formData = new FormData();
             formData.append("submissionNotes", notes);
+            formData.append("version", activeSubmissionAssessment.version);
             if (file) formData.append("attachment", file);
 
             const response = await fetch(
@@ -405,16 +402,24 @@ function openAssessmentDetails(assessment) {
     if (!modal || !title || !subtitle || !body) return;
 
     title.textContent = assessment.assessmentTitle || "Untitled assessment";
-    subtitle.textContent = [assessment.subject, assessment.status]
-        .filter(Boolean)
-        .join(" · ");
+    subtitle.textContent = assessment.status || "Pending";
 
     body.replaceChildren();
+    const briefs = [assessment.attachment, ...(assessment.additionalAttachments || [])]
+        .filter((file, index, files) => file?.fileId && files.findIndex(item => item?.fileId === file.fileId) === index);
+    const split = briefs.length > 0 || Boolean(assessment.submissionAttachment?.fileId);
+    modal.classList.toggle("assessment-detail--with-files", split);
+    const main = document.createElement("div");
+    const work = document.createElement("section");
+    main.className = "assessment-detail__main";
+    work.className = "assessment-detail__work";
+    body.append(main);
+    if (split) body.append(work);
 
     const facts = document.createElement("dl");
     facts.className = "facts";
 
-    addDetailFact(facts, "Subject", assessment.subject || "Not specified");
+
     addDetailFact(facts, "Type", assessment.assessmentType || "Not specified");
     addDetailFact(facts, "Status", assessment.status || "Pending");
     addDetailFact(
@@ -463,49 +468,46 @@ function openAssessmentDetails(assessment) {
         }
     }
 
-    body.append(facts);
+    main.append(facts);
 
-    if (assessment.remarks) {
+    const instructions = assessment.instructions ?? (assessment.status !== "Graded" ? assessment.remarks : "");
+    const feedback = assessment.status === "Graded" && assessment.remarks !== instructions ? assessment.remarks : "";
+    for (const [label, text] of [["Instructions", instructions], ["Grading remarks", feedback]]) {
+        if (!text) continue;
         const block = document.createElement("section");
         const heading = document.createElement("h3");
         const remarks = document.createElement("p");
 
         block.className = "assessment-detail__block";
-        heading.textContent = "Instructions or remarks";
+        heading.textContent = label;
         remarks.className = "assessment-item__remarks";
-        remarks.textContent = assessment.remarks;
+        remarks.textContent = text;
 
         block.append(heading, remarks);
-        body.append(block);
+        main.append(block);
     }
 
-    if (assessment.attachment && assessment.attachment.fileId) {
+    for (const attachment of briefs) {
         const block = document.createElement("section");
         const heading = document.createElement("h3");
-        const filename = document.createElement("p");
         const actions = document.createElement("div");
 
         block.className = "assessment-detail__block";
         heading.textContent = "Attachment";
-        filename.className = "assessment-detail__filename";
-        filename.textContent =
-            assessment.attachment.filename || "Assessment attachment";
-        actions.className = "document__actions";
-        actions.append(...createAttachmentButtons(assessment));
 
-        block.append(heading, filename, actions);
-        body.append(block);
+        actions.className = "document__actions";
+        actions.append(...createAttachmentButtons({ ...assessment, attachment }));
+
+        block.append(heading, actions);
+        main.append(block);
     }
 
-    if (
-        assessment.submissionNotes ||
-        (assessment.submissionAttachment && assessment.submissionAttachment.fileId)
-    ) {
+    {
         const block = document.createElement("section");
         const heading = document.createElement("h3");
 
         block.className = "assessment-detail__block";
-        heading.textContent = "Your submission";
+        heading.textContent = "Your work";
         block.append(heading);
 
         if (assessment.submissionNotes) {
@@ -516,25 +518,36 @@ function openAssessmentDetails(assessment) {
         }
 
         if (assessment.submissionAttachment && assessment.submissionAttachment.fileId) {
-            const filename = document.createElement("p");
             const actions = document.createElement("div");
 
-            filename.className = "assessment-detail__filename";
-            filename.textContent =
-                assessment.submissionAttachment.filename || "Submitted attachment";
+
             actions.className = "document__actions";
             actions.append(...createAttachmentButtons(assessment, "submission"));
 
-            block.append(filename, actions);
+            block.append(actions);
         }
 
-        body.append(block);
+        const status = document.createElement("p");
+        status.textContent = assessment.status === "Graded" ? "Graded" : assessment.status === "Completed" ? "Turned in" : "Not submitted";
+        heading.after(status);
+        if ((assessment.status || "Pending") === "Pending") {
+            const submit = document.createElement("button");
+            submit.type = "button";
+            submit.className = "btn btn--primary";
+            submit.textContent = "Submit assessment";
+            submit.addEventListener("click", () => {
+                modal.classList.remove("show");
+                openSubmitAssessmentModal(assessment);
+            });
+            block.append(submit);
+        }
+        (split ? work : main).append(block);
     }
 
     modal.classList.add("show");
 }
 
-function formatDate(value) {
+function formatDate(value, options = {}) {
     if (!value) return "";
 
     const date = new Date(value);
@@ -542,6 +555,7 @@ function formatDate(value) {
     if (Number.isNaN(date.getTime())) return "";
 
     return date.toLocaleDateString("en-PH", {
+        ...options,
         year: "numeric",
         month: "short",
         day: "numeric"
@@ -584,7 +598,7 @@ function displayAssessmentSummary(assessments) {
     document.getElementById("completedAssessments").textContent = completed;
     document.getElementById("pendingAssessments").textContent = pending;
     document.getElementById("averageScore").textContent =
-        `${average.toFixed(1)}/100`;
+        gradedAssessments.length ? `${average.toFixed(1)}/100` : "Not graded yet";
 }
 
 // Display individual assessment records
@@ -603,123 +617,26 @@ function displayAssessmentList(assessments) {
     container.replaceChildren();
 
     assessments.forEach(assessment => {
-        const item = document.createElement("article");
-        item.className = "assessment-item";
-
-        const top = document.createElement("div");
-        top.className = "assessment-item__top";
-
-        const identity = document.createElement("div");
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "assessment-item assessment-list-card";
+        item.addEventListener("click", () => openAssessmentDetails(assessment));
 
         const title = document.createElement("strong");
         title.textContent = assessment.assessmentTitle || "Untitled assessment";
-
-        const subject = document.createElement("p");
-        subject.className = "assessment-item__subject";
-        subject.textContent = assessment.subject || "No subject recorded";
-
-        identity.append(title, subject);
-
         const status = document.createElement("span");
         status.className = `status-badge ${STATUS_STYLES[assessment.status] || "pending"}`;
         status.textContent = assessment.status || "Pending";
-
-        top.append(identity, status);
-
-       const details = document.createElement("div");
-details.className = "assessment-item__meta";
-
-const type = document.createElement("p");
-type.textContent = `Type: ${assessment.assessmentType || "Not specified"}`;
-
-const date = document.createElement("p");
-date.textContent = assessment.assessmentDate
-    ? `Assessment date: ${formatDate(assessment.assessmentDate)}`
-    : "Assessment date: Not set";
-
-const dueDate = document.createElement("p");
-dueDate.textContent = assessment.dueDate
-    ? `Due date: ${formatDate(assessment.dueDate)}`
-    : "Due date: Not set";
-
-details.append(type, date, dueDate);
-
-const actions = document.createElement("div");
-actions.className = "assessment-item__actions";
-
-if (assessment.status === "Pending") {
-    const submitButton = document.createElement("button");
-    submitButton.type = "button";
-    submitButton.className = "btn btn--primary btn--sm";
-    submitButton.textContent = "Submit assessment";
-    submitButton.addEventListener("click", () =>
-        openSubmitAssessmentModal(assessment)
-    );
-    actions.append(submitButton);
-}
-
-const detailsButton = document.createElement("button");
-detailsButton.type = "button";
-detailsButton.className = "row-action";
-detailsButton.textContent = "View details";
-detailsButton.addEventListener("click", () =>
-    openAssessmentDetails(assessment)
-);
-
-actions.append(detailsButton);
-
-if (assessment.attachment && assessment.attachment.fileId) {
-    actions.append(...createAttachmentButtons(assessment));
-}
-
-if (assessment.submittedAt) {
-    const submittedNote = document.createElement("p");
-    submittedNote.className = "assessment-item__remarks";
-    submittedNote.textContent = `Submitted on ${formatDate(assessment.submittedAt)}`;
-    details.append(submittedNote);
-}
-
-item.append(top, details, actions);
-
-        if (
-    assessment.status === "Graded" &&
-    assessment.score !== null &&
-    assessment.score !== undefined
-) {
-    const result = document.createElement("div");
-    result.className = "assessment-item__result";
-
-    const percentage =
-        (Number(assessment.score) / Number(assessment.totalScore)) * 100;
-
-    const score = document.createElement("span");
-    score.className = "assessment-item__score";
-    score.textContent = `${assessment.score} / ${assessment.totalScore}`;
-
-    const percentageText = document.createElement("span");
-    percentageText.textContent = `${percentage.toFixed(1)}%`;
-
-    const outcome = document.createElement("strong");
-    outcome.textContent = percentage >= 75
-        ? "Passed"
-        : "Needs Improvement";
-
-    outcome.className = percentage >= 75
-        ? "assessment-result-passed"
-        : "assessment-result-failed";
-
-    result.append(score, percentageText, outcome);
-    item.append(result);
-}
-
-        if (assessment.remarks) {
-            const remarks = document.createElement("p");
-            remarks.className = "assessment-item__remarks";
-            remarks.textContent = assessment.remarks;
-
-            item.append(remarks);
-        }
-
+        const meta = document.createElement("span");
+        meta.className = "assessment-list-card__meta";
+        const due = assessment.dueDate ? formatDate(assessment.dueDate, { timeZone: "UTC" }) : "";
+        const points = assessment.score != null ? `Score: ${assessment.score} / ${assessment.totalScore}`
+            : `${assessment.totalScore} possible points`;
+        meta.textContent = `${due ? `Due ${due}` : "No due date"} · ${points}`;
+        const arrow = document.createElement("span");
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = "›";
+        item.append(title, status, meta, arrow);
         container.append(item);
     });
 }

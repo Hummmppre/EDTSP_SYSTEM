@@ -8,19 +8,16 @@ document.addEventListener("DOMContentLoaded", () => {
   const emailToggle = document.getElementById("emailToggle");
   const googleCalendarToggle = document.getElementById("googleCalendarToggle");
   const googleCalendarStatus = document.getElementById("googleCalendarStatus");
-  const googleCalendarConnectBtn = document.getElementById(
-    "googleCalendarConnectBtn",
-  );
-  const googleCalendarDisconnectBtn = document.getElementById(
-    "googleCalendarDisconnectBtn",
-  );
   const googleSheetsToggle = document.getElementById("googleSheetsToggle");
   const googleSheetsStatus = document.getElementById("googleSheetsStatus");
-  const googleSheetsConnectBtn = document.getElementById(
-    "googleSheetsConnectBtn",
+  const googleAccountStatus = document.getElementById("googleAccountStatus");
+  const googleAccountWarning = document.getElementById("googleAccountWarning");
+  const googleAccountNotice = document.getElementById("googleAccountNotice");
+  const googleAccountConnectBtn = document.getElementById(
+    "googleAccountConnectBtn",
   );
-  const googleSheetsDisconnectBtn = document.getElementById(
-    "googleSheetsDisconnectBtn",
+  const googleAccountDisconnectBtn = document.getElementById(
+    "googleAccountDisconnectBtn",
   );
   const settingsMessage = document.getElementById("settingsMessage");
   const encryptionNotice = document.getElementById(
@@ -54,6 +51,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderEncryptionNotice() {
     if (encryptionNotice) encryptionNotice.hidden = encryptionConfigured;
+    integrationState.forEach((_, card) => updateCardControls(card));
   }
 
   function statusText(label, status) {
@@ -83,54 +81,118 @@ document.addEventListener("DOMContentLoaded", () => {
     return "No Google account connected.";
   }
 
-  function renderGoogleStatus() {
+  function renderServiceStatus(element, label, status) {
+    if (element) element.textContent = statusText(label, status);
+  }
+
+  function missingScopeWarning() {
     const calendar = googleStatus && googleStatus.calendar;
     const sheets = googleStatus && googleStatus.sheets;
-    const configured = Boolean(googleStatus && googleStatus.configured);
+    const missing = [];
 
-    if (googleCalendarStatus) {
-      googleCalendarStatus.textContent = statusText(
-        "Google Calendar",
-        calendar,
+    if (calendar && !calendar.authorized) missing.push("Google Calendar");
+    if (sheets && !sheets.authorized) missing.push("Google Sheets");
+
+    if (!missing.length) return "";
+    if (missing.length === 2) {
+      return "Google Calendar and Google Sheets access is missing.";
+    }
+
+    return `${missing[0]} access is missing.`;
+  }
+
+  // One shared Google account backs both services, so the header control
+  // reports the account, not the individual integrations.
+  function renderGoogleAccount() {
+    const configured = Boolean(googleStatus && googleStatus.configured);
+    const accountConnected = Boolean(
+      googleStatus && googleStatus.accountConnected,
+    );
+    const needsReconnect = Boolean(googleStatus && googleStatus.needsReconnect);
+    const envManaged = Boolean(
+      googleStatus && googleStatus.source === "environment",
+    );
+    const email = (googleStatus && googleStatus.accountEmail) || "";
+
+    let text = "No Google account connected.";
+
+    if (!configured) {
+      text = "Google isn't configured on the server.";
+    } else if (needsReconnect) {
+      text =
+        "The saved Google connection expired or was revoked. Reconnect to resume.";
+    } else if (accountConnected) {
+      text = email ? `Connected as ${email}` : "Connected to Google";
+
+      if (envManaged) text += " (managed by the server)";
+    }
+
+    if (googleAccountStatus) googleAccountStatus.textContent = text;
+
+    const warning =
+      accountConnected && !needsReconnect && !envManaged
+        ? missingScopeWarning()
+        : "";
+
+    if (googleAccountWarning) {
+      googleAccountWarning.textContent = warning;
+      googleAccountWarning.hidden = !warning;
+    }
+
+    let notice = "";
+
+    if (!encryptionConfigured) {
+      notice =
+        "Connecting a Google account is disabled until server encryption is configured.";
+    } else if (envManaged) {
+      notice =
+        "This connection comes from the server's GOOGLE_CALENDAR_REFRESH_TOKEN. Remove it on the server to disconnect.";
+    }
+
+    if (googleAccountNotice) {
+      googleAccountNotice.textContent = notice;
+      googleAccountNotice.hidden = !notice;
+    }
+
+    if (googleAccountConnectBtn) {
+      const reconnect = accountConnected || needsReconnect;
+
+      googleAccountConnectBtn.hidden = !configured || envManaged;
+      googleAccountConnectBtn.disabled = !encryptionConfigured;
+      googleAccountConnectBtn.textContent = reconnect
+        ? "Reconnect"
+        : "Connect Google account";
+      googleAccountConnectBtn.setAttribute(
+        "aria-label",
+        reconnect ? "Reconnect Google account" : "Connect Google account",
       );
     }
 
-    if (googleSheetsStatus) {
-      googleSheetsStatus.textContent = statusText("Google Sheets", sheets);
+    if (googleAccountDisconnectBtn) {
+      googleAccountDisconnectBtn.hidden =
+        !configured || !accountConnected || needsReconnect || envManaged;
+      googleAccountDisconnectBtn.disabled = !encryptionConfigured;
     }
+  }
 
-    if (googleCalendarConnectBtn) {
-      googleCalendarConnectBtn.hidden =
-        !configured || Boolean(calendar && calendar.connected);
-      googleCalendarConnectBtn.textContent =
-        calendar && calendar.accountEmail
-          ? "Reconnect Google"
-          : "Connect Google";
-    }
-
-    if (googleSheetsConnectBtn) {
-      googleSheetsConnectBtn.hidden =
-        !configured || Boolean(sheets && sheets.connected);
-      googleSheetsConnectBtn.textContent =
-        sheets && sheets.accountEmail ? "Reconnect Google" : "Connect Google";
-    }
-
-    if (googleCalendarDisconnectBtn) {
-      googleCalendarDisconnectBtn.hidden =
-        !configured || !googleStatus.accountConnected;
-    }
-
-    if (googleSheetsDisconnectBtn) {
-      googleSheetsDisconnectBtn.hidden =
-        !configured || !googleStatus.accountConnected;
-    }
-
-    renderGoogleToken("google-calendar");
-    renderGoogleToken("google-sheets");
+  function renderGoogleStatus() {
+    renderServiceStatus(
+      googleCalendarStatus,
+      "Google Calendar",
+      googleStatus && googleStatus.calendar,
+    );
+    renderServiceStatus(
+      googleSheetsStatus,
+      "Google Sheets",
+      googleStatus && googleStatus.sheets,
+    );
+    renderGoogleAccount();
   }
 
   async function loadGoogleStatus() {
-    if (!googleCalendarStatus && !googleSheetsStatus) return;
+    if (!googleCalendarStatus && !googleSheetsStatus && !googleAccountStatus) {
+      return;
+    }
 
     try {
       const response = await fetch(`${CALENDAR_API_URL}/status`, {
@@ -148,6 +210,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       googleStatus = data;
+
+      if (typeof data.encryptionConfigured === "boolean") {
+        encryptionConfigured = data.encryptionConfigured;
+        renderEncryptionNotice();
+      }
+
       renderGoogleStatus();
     } catch (error) {
       console.error("Google integration status error:", error);
@@ -163,24 +231,36 @@ document.addEventListener("DOMContentLoaded", () => {
           "Google integration status is unavailable right now.";
       }
 
-      if (googleCalendarConnectBtn) googleCalendarConnectBtn.hidden = true;
-      if (googleSheetsConnectBtn) googleSheetsConnectBtn.hidden = true;
-      if (googleCalendarDisconnectBtn) {
-        googleCalendarDisconnectBtn.hidden = true;
+      if (googleAccountStatus) {
+        googleAccountStatus.textContent =
+          "Google connection status is unavailable.";
       }
-      if (googleSheetsDisconnectBtn) {
-        googleSheetsDisconnectBtn.hidden = true;
-      }
+
+      if (googleAccountWarning) googleAccountWarning.hidden = true;
+      if (googleAccountNotice) googleAccountNotice.hidden = true;
+      if (googleAccountConnectBtn) googleAccountConnectBtn.hidden = true;
+      if (googleAccountDisconnectBtn) googleAccountDisconnectBtn.hidden = true;
     }
   }
 
-  // Sends the administrator through Google's own consent screen. The backend
-  // stores the refresh token; only an authorization URL reaches the browser.
-  async function startGoogleConnect(service) {
-    const button =
-      service === "sheets" ? googleSheetsConnectBtn : googleCalendarConnectBtn;
+  // One consent screen authorizes Calendar, Sheets and the account email.
+  // The backend stores the refresh token; only an authorization URL reaches
+  // the browser.
+  async function startGoogleConnect() {
+    const button = googleAccountConnectBtn;
 
     if (!button) return;
+
+    if (googleStatus && googleStatus.accountConnected) {
+      const proceed = await window.EDTSP.confirmDestructive({
+        title: "Switch Google account?",
+        message:
+          "Both Calendar and Sheets will use whichever Google account you choose next.",
+        action: "Continue",
+      });
+
+      if (!proceed) return;
+    }
 
     const originalLabel = button.textContent;
 
@@ -194,7 +274,7 @@ document.addEventListener("DOMContentLoaded", () => {
       returnTo.search = "";
 
       const response = await fetch(
-        `${CALENDAR_API_URL}/connect?returnTo=${encodeURIComponent(returnTo.toString())}`,
+        `${CALENDAR_API_URL}/connect?version=${encodeURIComponent(googleStatus?.version)}&returnTo=${encodeURIComponent(returnTo.toString())}`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -205,6 +285,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await response.json();
 
       if (!response.ok || !data.authUrl) {
+        if (data.code === "encryption_not_configured") {
+          encryptionConfigured = false;
+          renderEncryptionNotice();
+        }
+
         throw new Error(
           data.message || "Google authorization could not be started.",
         );
@@ -213,8 +298,9 @@ document.addEventListener("DOMContentLoaded", () => {
       window.location.href = data.authUrl;
     } catch (error) {
       console.error("Google connect error:", error);
-      button.disabled = false;
+      button.disabled = !encryptionConfigured;
       button.textContent = originalLabel;
+      renderGoogleAccount();
       showMessage(error.message, true);
     }
   }
@@ -236,8 +322,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
       encryptionConfigured = data.encryptionConfigured !== false;
       renderEncryptionNotice();
+      renderGoogleAccount();
 
       savedSettings = {
+        version: data.settings.version,
         googleAuthEnabled: Boolean(data.settings.googleAuthEnabled),
         recaptchaEnabled: Boolean(data.settings.recaptchaEnabled),
         emailEnabled: data.settings.emailEnabled !== false,
@@ -289,6 +377,7 @@ document.addEventListener("DOMContentLoaded", () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          version: savedSettings.version,
           googleAuthEnabled: nextSettings.googleAuthEnabled,
           recaptchaEnabled: nextSettings.recaptchaEnabled,
           emailEnabled: nextSettings.emailEnabled,
@@ -303,7 +392,7 @@ document.addEventListener("DOMContentLoaded", () => {
         throw new Error(data.message || "Failed to save settings.");
       }
 
-      savedSettings = nextSettings;
+      savedSettings = { ...nextSettings, version: data.settings.version };
       saved = true;
       showMessage("Settings saved successfully.");
     } catch (error) {
@@ -334,15 +423,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!enabled) return;
 
-    // Enabling an integration that has not been authorized (or whose access
-    // was revoked) guides the admin through Google consent right away.
-    const serviceStatus =
-      googleStatus && googleStatus[connectService]
-        ? googleStatus[connectService]
-        : null;
+    // Enabling a service never redirects on its own; the account control in
+    // the page header is the only place that starts consent.
+    if (!googleStatus || !googleStatus.accountConnected) {
+      showMessage(
+        "No Google account connected. Use Connect Google account in the page header.",
+      );
+      return;
+    }
 
-    if (!serviceStatus || !serviceStatus.connected) {
-      await startGoogleConnect(connectService);
+    const serviceStatus = googleStatus[connectService];
+
+    if (serviceStatus && !serviceStatus.authorized) {
+      showMessage(
+        `${
+          connectService === "sheets" ? "Google Sheets" : "Google Calendar"
+        } access is missing. Use Reconnect in the page header.`,
+      );
     }
   }
 
@@ -389,29 +486,22 @@ document.addEventListener("DOMContentLoaded", () => {
   );
   googleSheetsToggle.addEventListener("change", () => saveSettings("sheets"));
 
-  if (googleCalendarConnectBtn) {
-    googleCalendarConnectBtn.addEventListener("click", () =>
-      startGoogleConnect("calendar"),
+  if (googleAccountConnectBtn) {
+    googleAccountConnectBtn.addEventListener("click", () =>
+      startGoogleConnect(),
     );
   }
 
-  if (googleSheetsConnectBtn) {
-    googleSheetsConnectBtn.addEventListener("click", () =>
-      startGoogleConnect("sheets"),
-    );
-  }
+  async function disconnectGoogleAccount() {
+    const button = googleAccountDisconnectBtn;
+    const version = googleStatus?.version;
 
-  const DISCONNECT_MESSAGES = {
-    calendar:
-      "Disconnect this Google account? Calendar events stop immediately, and Sheets exports stop too, until an account is reconnected.",
-    sheets:
-      "Disconnect this Google account? Sheets exports stop immediately, and calendar events stop too, until an account is reconnected.",
-  };
+    if (!button) return;
 
-  async function disconnectGoogleAccount(button, service) {
     if (!(await window.EDTSP.confirmDestructive({
       title: "Disconnect Google account?",
-      message: DISCONNECT_MESSAGES[service],
+      message:
+        "Calendar events and Sheets exports will stop immediately, and both services will need this account reconnected.",
       action: "Disconnect",
     }))) return;
 
@@ -422,7 +512,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const response = await fetch(`${CALENDAR_API_URL}/disconnect`, {
+        // Express reads the version from the JSON request body.
         method: "POST",
+        body: new Blob([JSON.stringify({ version })], { type: 'application/json' }),
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -431,6 +523,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await response.json();
 
       if (!response.ok) {
+        if (data.code === "encryption_not_configured") {
+          encryptionConfigured = false;
+          renderEncryptionNotice();
+        }
+
         throw new Error(
           data.message || "Unable to disconnect the Google account.",
         );
@@ -442,20 +539,14 @@ document.addEventListener("DOMContentLoaded", () => {
       console.error("Google disconnect error:", error);
       showMessage(error.message, true);
     } finally {
-      button.disabled = false;
       button.textContent = originalLabel;
+      renderGoogleAccount();
     }
   }
 
-  if (googleCalendarDisconnectBtn) {
-    googleCalendarDisconnectBtn.addEventListener("click", () =>
-      disconnectGoogleAccount(googleCalendarDisconnectBtn, "calendar"),
-    );
-  }
-
-  if (googleSheetsDisconnectBtn) {
-    googleSheetsDisconnectBtn.addEventListener("click", () =>
-      disconnectGoogleAccount(googleSheetsDisconnectBtn, "sheets"),
+  if (googleAccountDisconnectBtn) {
+    googleAccountDisconnectBtn.addEventListener("click", () =>
+      disconnectGoogleAccount(),
     );
   }
 
@@ -536,15 +627,22 @@ document.addEventListener("DOMContentLoaded", () => {
     const saveButton = state.root.querySelector('[data-action="save"]');
     const clearButton = state.root.querySelector('[data-action="clear"]');
 
+    const hasDraft = Object.keys(readFields(card)).length > 0;
     if (testButton) {
+      testButton.disabled = disabled || (!hasDraft && !state.metadata?.fields?.some(
+        (field) => field.source === "database" || field.source === "environment",
+      ));
       testButton.textContent =
-        state.busy === "test" ? "Testing…" : state.defaults.test;
+        state.busy === "test" ? "Validating…" : "Validate";
     }
     if (saveButton) {
+      saveButton.disabled = disabled || !encryptionConfigured || state.localResult?.valid !== true;
+      saveButton.title = state.localResult?.valid ? "Save the validated configuration to the database." : "Validate the current or replacement credentials before saving.";
       saveButton.textContent =
-        state.busy === "save" ? "Saving…" : state.defaults.save;
+        state.busy === "save" ? "Saving…" : "Save";
     }
     if (clearButton) {
+      clearButton.disabled = disabled || !encryptionConfigured;
       clearButton.textContent =
         state.busy === "clear" ? "Clearing…" : state.defaults.clear;
     }
@@ -614,21 +712,17 @@ document.addEventListener("DOMContentLoaded", () => {
     let text = "Not validated yet.";
     let statusState = "unverified";
 
-    if (state.busy) {
-      text =
-        state.busy === "test"
-          ? "Testing…"
-          : state.busy === "save"
-            ? "Saving…"
-            : "Clearing…";
-      statusState = "busy";
-    } else if (state.localResult) {
-      text = state.localResult.message || "Validation finished.";
-      statusState =
-        state.localResult.state === "awaiting_connection"
-          ? "awaiting"
-          : state.localResult.state;
-    } else if (state.metadata && state.metadata.lastValidation) {
+    const feedback = state.feedbackEl;
+    const result = state.localResult;
+    feedback.hidden = !state.busy && !result;
+    feedback.textContent = state.busy
+      ? { test: "Testing…", save: "Validating and saving…", clear: "Clearing…" }[state.busy]
+      : result?.message || "";
+    feedback.dataset.state = state.busy ? "busy" : result?.state === "awaiting_connection" ? "awaiting" : result?.state || "unverified";
+
+    if (!state.metadata) {
+      text = "Credential status is unavailable.";
+    } else if (state.metadata.lastValidation) {
       const last = state.metadata.lastValidation;
       const at = last.checkedAt ? relativeTime(last.checkedAt) : "";
 
@@ -659,7 +753,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    state.statusEl.textContent = text;
+    state.statusEl.textContent = `Current configuration: ${text}`;
     state.statusEl.dataset.state = statusState;
   }
 
@@ -680,21 +774,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const field = fieldMetadata.get(name);
       const badge = fieldEl.querySelector("[data-source]");
       const input = fieldEl.querySelector("[data-secret-input]");
-      const source = field ? field.source : "none";
+      const source = field ? field.source : state.metadata ? "none" : "unknown";
 
       if (badge) {
         badge.dataset.source = source;
         badge.textContent =
           source === "database"
-            ? "Saved"
+            ? "Saved in portal · ••••••••"
             : source === "environment"
-              ? "Server env"
-              : "Not configured";
+              ? "Server environment · ••••••••"
+              : source === "unknown" ? "Source unavailable" : "Not configured";
       }
 
       if (input && !input.value) {
         const label = (badge ? badge.parentElement.textContent : name)
-          .replace(/Saved|Server env|Not configured/g, "")
+          .replace(badge?.textContent || "", "")
           .trim();
 
         input.placeholder =
@@ -740,7 +834,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!metadataMap) return;
 
     Object.entries(metadataMap).forEach(([card, metadata]) => {
-      applyMetadata(card, metadata);
+      if (!Object.keys(readFields(card)).length) applyMetadata(card, metadata);
     });
   }
 
@@ -770,7 +864,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     state.root.querySelectorAll("[data-secret-input]").forEach((input) => {
       input.value = "";
-      input.type = input.dataset.fieldType === "text" ? "text" : "password";
+      input.type = "password";
 
       const control = input.closest(".integration-field__control");
       const toggle =
@@ -778,52 +872,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (toggle) {
         toggle.textContent = "Show";
+        toggle.setAttribute("aria-label", `Show ${input.name}`);
         toggle.setAttribute("aria-pressed", "false");
       }
     });
   }
 
-  function renderGoogleToken(card) {
-    const state = getState(card);
-
-    if (!state || !state.root) return;
-
-    const service =
-      googleStatus && card === "google-calendar"
-        ? googleStatus.calendar
-        : googleStatus && card === "google-sheets"
-          ? googleStatus.sheets
-          : null;
-    const account = state.root.querySelector("[data-token-account]");
-    const scopes = state.root.querySelector("[data-token-scopes]");
-
-    if (account) {
-      account.textContent =
-        service && service.accountEmail
-          ? service.accountEmail
-          : service && service.connected
-            ? "Connected"
-            : "Not connected";
-    }
-
-    if (scopes) {
-      const granted =
-        service && Array.isArray(service.scopes) ? service.scopes : [];
-
-      scopes.textContent = granted.length
-        ? granted.map((scope) => String(scope).split("/").pop()).join(" · ")
-        : "";
-    }
-  }
-
-  async function integrationFetch(path, { method = "GET", fields } = {}) {
+  async function integrationFetch(path, { method = "GET", fields, version } = {}) {
     const response = await fetch(`${API_URL}${path}`, {
       method,
       headers: {
-        ...(fields ? { "Content-Type": "application/json" } : {}),
+        ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
         Authorization: `Bearer ${token}`,
       },
-      body: fields ? JSON.stringify({ fields }) : undefined,
+      body: method === 'GET' ? undefined : JSON.stringify({ fields, version }),
     });
     let data = {};
 
@@ -937,7 +999,11 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      state.localResult = result.data;
+      state.localResult = {
+        ...result.data,
+
+        message: `${Object.keys(readFields(card)).length ? "Replacement test" : "Current credentials test"} (nothing saved): ${result.data.message || "Validation finished."}`,
+      };
     } catch (error) {
       applyRequestError(card, {
         code: "network_error",
@@ -951,6 +1017,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function saveCard(card) {
+    const fields = readFields(card);
+    if (!encryptionConfigured || getState(card)?.localResult?.valid !== true) return;
     const state = getState(card);
 
     if (!state || state.busy || Date.now() < state.rateLimitedUntil) return;
@@ -962,7 +1030,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const result = await integrationFetch(
         `/integrations/${encodeURIComponent(card)}`,
-        { method: "PUT", fields: readFields(card) },
+        { method: "PUT", fields, version: state.metadata?.version },
       );
 
       if (!result.ok) {
@@ -978,7 +1046,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       clearFields(card);
       applyMetadata(card, result.data.integration);
-      state.dirty = false;
+      showMessage(`${INTEGRATION_LABELS[card]} credentials saved to the database.`);
       await Promise.allSettled([
         refreshIntegrationMetadata(),
         loadGoogleStatus(),
@@ -1002,6 +1070,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const google = card === "google-calendar" || card === "google-sheets";
 
     pendingClearCard = card;
+    clearConfirm.dataset.version = String(getState(card)?.metadata?.version);
     clearReturnFocus = clearReturnFocus || document.activeElement;
     clearTitle.textContent = `Clear saved credentials for ${label}?`;
     clearCopy.textContent = google
@@ -1036,7 +1105,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const result = await integrationFetch(
         `/integrations/${encodeURIComponent(card)}`,
-        { method: "DELETE" },
+        { method: "DELETE", version: clearConfirm.dataset.version },
       );
 
       if (!result.ok) {
@@ -1055,9 +1124,9 @@ document.addEventListener("DOMContentLoaded", () => {
           clearFields(key);
           applyMetadata(key, metadata);
 
-          const target = getState(key);
 
-          if (target) target.dirty = false;
+
+
         },
       );
 
@@ -1083,18 +1152,43 @@ document.addEventListener("DOMContentLoaded", () => {
       const card = root.dataset.integration;
       const errorEl = root.querySelector("[data-error]");
       const statusEl = root.querySelector("[data-status]");
+      const feedbackEl = document.createElement("p");
+      feedbackEl.className = "integration-status";
+      feedbackEl.setAttribute("role", "status");
+      feedbackEl.hidden = true;
+      statusEl?.after(feedbackEl);
+
+      const instructions = document.createElement("p");
+      instructions.className = "field-note";
+      instructions.textContent = "Enter only the values you want to replace. Blank fields keep their current values. Testing does not save changes.";
+      root.querySelector(".integration-fields")?.before(instructions);
 
       root.querySelectorAll("[data-field]").forEach((fieldEl) => {
         const help = fieldEl.querySelector(".integration-field__help");
         const input = fieldEl.querySelector("[data-secret-input]");
 
         if (help) help.dataset.originalHelp = help.textContent;
-        if (input) input.dataset.fieldType = input.type;
+        if (!input) return;
+        let control = input.closest(".integration-field__control");
+        if (!control) {
+          control = document.createElement("div");
+          control.className = "integration-field__control";
+          input.before(control);
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "btn btn--ghost btn--sm";
+          toggle.dataset.toggleVisibility = "";
+          toggle.textContent = "Show";
+          toggle.setAttribute("aria-pressed", "false");
+          toggle.setAttribute("aria-label", `Show ${input.name}`);
+          control.append(input, toggle);
+        }
+        control.querySelector("[data-toggle-visibility]")?.setAttribute("aria-controls", input.id);
       });
 
       const defaults = {
-        test: root.querySelector('[data-action="test"]')?.textContent || "Test",
-        save: root.querySelector('[data-action="save"]')?.textContent || "Save",
+
+
         clear:
           root.querySelector('[data-action="clear"]')?.textContent ||
           "Clear saved key",
@@ -1104,25 +1198,27 @@ document.addEventListener("DOMContentLoaded", () => {
         root,
         errorEl,
         statusEl,
+        feedbackEl,
         defaults,
         metadata: null,
-        dirty: false,
+
         busy: null,
         localResult: null,
         error: null,
         rateLimitedUntil: 0,
       });
 
+      renderCard(card);
       root.addEventListener("input", (event) => {
         const input = event.target.closest("[data-secret-input]");
 
         if (!input) return;
 
         const state = getState(card);
-        const fieldEl = input.closest("[data-field]");
 
-        if (state) state.dirty = true;
-        if (fieldEl) fieldEl.classList.add("integration-field--dirty");
+
+        state.localResult = null;
+        renderCard(card);
         clearCardError(card);
       });
 

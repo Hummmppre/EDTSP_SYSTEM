@@ -25,7 +25,8 @@ const {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^(?=.*\d)[0-9+()\-\s]{7,20}$/;
 
-const OPEN_STATUSES = ["Submitted", "Under review"];
+const { OPEN_STATUSES, expectedVersion, conflict, updateOpen } = require("./applicationVersion");
+const { currentVersionOf, sendVersionConflict } = require("../lib/versioning");
 
 const REQUIRED_FIELDS = [
     "firstName",
@@ -531,7 +532,7 @@ const submitApplication = async (req, res) => {
         let application;
 
         try {
-            application = await TrainingApplication.create({
+            const input = {
                 user: req.user.id,
                 program: program._id,
                 batch: batch._id,
@@ -554,9 +555,22 @@ const submitApplication = async (req, res) => {
                 openApplication: true,
                 submittedAt: new Date(),
                 documents
+            };
+            application = await mongoose.connection.transaction(async session => {
+                // Lock both references so a concurrent delete or closure cannot
+                // pass its dependency checks and leave an orphaned application.
+                const parent = await Program.updateOne({ _id: program._id, status: "Open" }, { $inc: { __v: 1 } }, { session });
+                const seat = parent.matchedCount && await Batch.updateOne({
+                    _id: batch._id, program: program._id, status: "Open",
+                    $expr: { $lt: ["$filledCount", "$slotCapacity"] }
+                }, { $inc: { __v: 1 } }, { session });
+                if (!seat || !seat.matchedCount) throw Object.assign(new Error("This program or batch is no longer available."), { unavailable: true });
+                const [created] = await TrainingApplication.create([input], { session });
+                return created;
             });
         } catch (error) {
-            await deleteUploadedFiles(storedFileIds);
+            if (!error.hasErrorLabel?.("UnknownTransactionCommitResult")) await deleteUploadedFiles(storedFileIds);
+            if (error.unavailable) return res.status(409).json({ success: false, message: error.message });
             throw error;
         }
 
@@ -617,6 +631,8 @@ const submitApplication = async (req, res) => {
 
 // TRAINEE: Withdraw an open application
 const withdrawApplication = async (req, res) => {
+    const version = expectedVersion(req, res);
+    if (version === null) return;
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({
@@ -637,6 +653,10 @@ const withdrawApplication = async (req, res) => {
             });
         }
 
+        if (currentVersionOf(application) !== version) {
+            return sendVersionConflict(res, { currentVersion: currentVersionOf(application) });
+        }
+        const owner = { _id: application._id, user: req.user.id };
         if (!OPEN_STATUSES.includes(application.status)) {
             return res.status(400).json({
                 success: false,
@@ -644,16 +664,15 @@ const withdrawApplication = async (req, res) => {
             });
         }
 
-        application.status = "Withdrawn";
-        application.openApplication = false;
-        application.withdrawnAt = new Date();
-
-        await application.save();
+        const updated = await updateOpen(owner, version, {
+            status: "Withdrawn", openApplication: false, withdrawnAt: new Date()
+        });
+        if (!updated) return await conflict(res, owner);
 
         return res.status(200).json({
             success: true,
             message: "Application withdrawn.",
-            application
+            application: updated
         });
 
     } catch (error) {
@@ -668,6 +687,8 @@ const withdrawApplication = async (req, res) => {
 
 // TRAINEE: Add one file to a document while the application is still open
 const uploadApplicationDocument = async (req, res) => {
+    const version = expectedVersion(req, res);
+    if (version === null) return;
     let storedFileId = null;
 
     try {
@@ -699,6 +720,10 @@ const uploadApplicationDocument = async (req, res) => {
             });
         }
 
+        if (currentVersionOf(application) !== version) {
+            return sendVersionConflict(res, { currentVersion: currentVersionOf(application) });
+        }
+        const owner = { _id: application._id, user: req.user.id };
         if (!OPEN_STATUSES.includes(application.status)) {
             return res.status(409).json({
                 success: false,
@@ -737,17 +762,27 @@ const uploadApplicationDocument = async (req, res) => {
             reusedFrom: null
         });
 
-        await application.save();
+        const updated = await updateOpen(owner, version, { documents: application.documents });
+        if (!updated) {
+            await deleteUploadedFiles([storedFileId]);
+            storedFileId = null;
+            return await conflict(res, owner);
+        }
+        storedFileId = null;
 
         return res.status(201).json({
             success: true,
             message: `${DOCUMENT_LABELS[documentType]} updated.`,
-            documents: application.documents
+            documents: updated.documents,
+            version: currentVersionOf(updated)
         });
 
     } catch (error) {
         if (storedFileId) {
-            await deleteUploadedFiles([storedFileId]);
+            // A network error may follow a committed metadata write. Never
+            // discard a blob that the application already references.
+            try { await deleteBlobIfUnreferenced(storedFileId); }
+            catch (cleanupError) { console.error("Upload cleanup deferred:", cleanupError); }
         }
 
         console.error("Upload application document error:", error);
@@ -761,6 +796,8 @@ const uploadApplicationDocument = async (req, res) => {
 
 // TRAINEE: Remove one attached file while the application is still open
 const deleteApplicationDocument = async (req, res) => {
+    const version = expectedVersion(req, res);
+    if (version === null) return;
     try {
         if (
             !mongoose.Types.ObjectId.isValid(req.params.id) ||
@@ -784,6 +821,10 @@ const deleteApplicationDocument = async (req, res) => {
             });
         }
 
+        if (currentVersionOf(application) !== version) {
+            return sendVersionConflict(res, { currentVersion: currentVersionOf(application) });
+        }
+        const owner = { _id: application._id, user: req.user.id };
         if (!OPEN_STATUSES.includes(application.status)) {
             return res.status(409).json({
                 success: false,
@@ -812,13 +853,15 @@ const deleteApplicationDocument = async (req, res) => {
             file => String(file.fileId) !== String(req.params.fileId)
         );
 
-        await application.save();
+        const updated = await updateOpen(owner, version, { documents: application.documents });
+        if (!updated) return await conflict(res, owner);
         await deleteBlobIfUnreferenced(req.params.fileId);
 
         return res.status(200).json({
             success: true,
             message: `${DOCUMENT_LABELS[found.document.type]} updated.`,
-            documents: application.documents
+            documents: updated.documents,
+            version: currentVersionOf(updated)
         });
 
     } catch (error) {
