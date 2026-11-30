@@ -11,12 +11,13 @@ const integrationAuditSchema = new mongoose.Schema(
         "google-calendar",
         "google-sheets",
         "recaptcha",
+        "uploadthing",
       ],
     },
     action: {
       type: String,
       required: true,
-      enum: ["test", "save", "clear"],
+      enum: ["test", "verify", "save", "clear"],
     },
     outcome: {
       type: String,

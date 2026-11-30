@@ -24,6 +24,20 @@ const systemSettingsSchema = new mongoose.Schema(
             type: Boolean,
             default: true
         },
+        uploadThingEnabled: {
+            type: Boolean,
+            default: true
+        },
+        // Nonsecret: controls ACL for newly uploaded files only.
+        uploadThingAcl: {
+            type: String,
+            enum: ["public-read", "private"],
+            default: "public-read"
+        },
+        uploadThingAclUpdatedAt: {
+            type: Date,
+            default: null
+        },
         // Public by design: the browser needs this value to render the widget.
         recaptchaSiteKey: {
             type: String,

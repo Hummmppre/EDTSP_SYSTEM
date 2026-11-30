@@ -223,6 +223,24 @@ async function loadTraineeAvatar() {
   // A just-chosen preview wins over the saved picture while it is pending.
   if (pendingAvatarPreviewUrl) return;
 
+  // New uploads carry a public URL; older pictures still stream through the API.
+  const avatarUrl =
+    typeof traineeProfile.avatar.url === "string"
+      ? traineeProfile.avatar.url.trim()
+      : "";
+
+  if (/^https?:\/\//i.test(avatarUrl)) {
+    avatarRequestId += 1;
+
+    if (avatarObjectUrl) {
+      URL.revokeObjectURL(avatarObjectUrl);
+      avatarObjectUrl = null;
+    }
+
+    renderAvatars(avatarUrl, userInitials());
+    return;
+  }
+
   const requestId = ++avatarRequestId;
 
   try {

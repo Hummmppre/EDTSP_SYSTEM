@@ -1,6 +1,7 @@
 const IntegrationCredential = require("../models/IntegrationCredential");
 const SystemSettings = require("../models/SystemSettings");
 const {
+  CARD_INTEGRATIONS,
   getDefinition,
   getFieldDefinition,
   getRequiredFields,
@@ -25,13 +26,6 @@ const {
 const { settingsRecord, conflict } = require('./settingsVersion');
 const { versionFilter } = require('./versioning');
 
-const CARD_INTEGRATIONS = [
-  "google-auth",
-  "brevo",
-  "google-calendar",
-  "google-sheets",
-  "recaptcha",
-];
 
 class CredentialUnavailableError extends Error {
   constructor(code, message) {
@@ -119,7 +113,17 @@ async function resolveField(card, fieldName, { env = process.env } = {}) {
         };
       }
     } catch (error) {
-      // A settings read failure falls back to env, matching the old behavior.
+      // Upload visibility is a security boundary. Never silently promote a
+      // saved Private selection to the public environment/default value.
+      if (card === "uploadthing" && fieldName === "fileAcl") {
+        return {
+          value: null,
+          source: "unknown",
+          readable: false,
+          code: "unreadable_credential",
+        };
+      }
+      // Other settings retain their existing environment fallback behavior.
     }
 
     return envFallback(fieldDefinition, env);
@@ -282,6 +286,8 @@ async function getMetadata(card, options = {}) {
       configured: Boolean(field && field.value !== null),
       source: field ? field.source : "none",
       readable: field ? field.readable : true,
+      // Only declared nonsecret settings may expose a value to admin UI.
+      ...(definition.fields[name].setting ? { value: field?.value || "" } : {}),
     };
   });
 
@@ -358,7 +364,7 @@ async function writeStorageTarget(target, values, adminId, env, session) {
     { upsert: true, session });
 }
 
-async function mutateConfig(version, settingsFields, write) {
+async function mutateConfig(version, settingsFields, write, unsetFields = []) {
   versionFilter(version); // Reject missing or malformed generations even for direct callers.
   const { _id } = await settingsRecord();
   const predicate = version === 0 ? { $or: [{ credentialGeneration: 0 },
@@ -366,9 +372,10 @@ async function mutateConfig(version, settingsFields, write) {
   // No nontransactional fallback: never compensate by restoring old secrets.
   await SystemSettings.db.transaction(async session => {
     const changed = await SystemSettings.updateOne({ _id, ...predicate }, {
-      $inc: { credentialGeneration: 1, ...(Object.keys(settingsFields).length ? { __v: 1 } : {}) },
+      $inc: { credentialGeneration: 1, ...(Object.keys(settingsFields).length || unsetFields.length ? { __v: 1 } : {}) },
       ...(Object.keys(settingsFields).length ? { $set: settingsFields } : {}),
-    }, { session });
+      ...(unsetFields.length ? { $unset: Object.fromEntries(unsetFields.map(field => [field, 1])) } : {}),
+    }, { session, runValidators: true });
     if (!changed.matchedCount) throw conflict((await settingsRecord()).credentialGeneration ?? 0);
     await write(session);
   });
@@ -410,11 +417,19 @@ async function saveOverride({ card, fields, adminId, version, env = process.env 
     );
   }
 
+  if (card === "uploadthing" && !["public-read", "private"].includes(fields.fileAcl)) {
+    const error = new Error("UploadThing visibility must be public-read or private.");
+    error.code = "invalid_field";
+    error.field = "fileAcl";
+    throw error;
+  }
+
   const targets = getStorageTargets(card);
   const settingsFields = {};
   for (const field of getSettingFields(card)) {
     if (Object.hasOwn(fields, field.name)) settingsFields[field.setting] = String(fields[field.name]);
   }
+  if (card === "uploadthing") settingsFields.uploadThingAclUpdatedAt = new Date();
   await mutateConfig(version, settingsFields, async session => {
     for (const target of targets) await writeStorageTarget(target, fields, adminId, env, session);
   });
@@ -432,9 +447,12 @@ async function clearOverride(card, { version, env = process.env } = {}) {
 
   const keys = getStorageKeys(card);
 
-  await mutateConfig(version, card === 'recaptcha' ? { recaptchaSiteKey: '' } : {}, async session => {
+  const settingsFields = card === "recaptcha" ? { recaptchaSiteKey: "" } :
+    card === "uploadthing" ? { uploadThingAclUpdatedAt: new Date() } : {};
+  const unsetFields = card === "uploadthing" ? ["uploadThingAcl"] : [];
+  await mutateConfig(version, settingsFields, async session => {
     await IntegrationCredential.deleteMany({ integration: { $in: keys } }, { session });
-  });
+  }, unsetFields);
 
   return { clearedKeys: keys };
 }

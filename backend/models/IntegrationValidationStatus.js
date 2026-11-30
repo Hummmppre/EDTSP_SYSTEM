@@ -12,6 +12,7 @@ const integrationValidationStatusSchema = new mongoose.Schema(
         "google-calendar",
         "google-sheets",
         "recaptcha",
+        "uploadthing",
       ],
     },
     valid: { type: Boolean, default: false },

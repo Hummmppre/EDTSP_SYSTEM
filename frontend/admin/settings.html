@@ -1124,6 +1124,150 @@
                 </div>
               </div>
             </section>
+
+            <section
+              class="panel settings-card is-collapsed"
+              aria-labelledby="uploadthing-settings-title"
+              data-integration="uploadthing"
+            >
+              <header class="panel__head settings-card__head">
+                <div class="settings-card__identity">
+                  <h2 id="uploadthing-settings-title">UploadThing</h2>
+                  <p class="panel__sub">
+                    Store application documents, assessment attachments, and
+                    profile pictures securely.
+                  </p>
+                </div>
+
+                <div class="settings-panel__controls">
+                  <span
+                    class="source-badge"
+                    id="uploadThingConfiguredStatus"
+                    data-source="none"
+                    role="status"
+                    aria-live="polite"
+                  >Checking configuration…</span>
+                  <label class="settings-switch">
+                    <input
+                      type="checkbox"
+                      id="uploadThingToggle"
+                      aria-label="Enable UploadThing"
+                    />
+                    <span class="settings-slider"></span>
+                  </label>
+                  <button
+                    class="settings-card__arrow"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="integration-uploadthing-body"
+                    aria-label="Toggle UploadThing"
+                    data-card-trigger
+                  >
+                    <svg
+                      class="settings-card__chevron"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                </div>
+              </header>
+
+              <div
+                class="settings-card__body"
+                id="integration-uploadthing-body"
+                data-card-body
+                inert
+              >
+                <div class="settings-card__inner">
+                  <div class="integration-credentials" data-credentials>
+                    <div class="integration-fields">
+                      <div class="field integration-field" data-field="token">
+                        <label for="integration-uploadthing-token">
+                          Server token
+                          <span class="source-badge" data-source="none"
+                            >Not configured</span
+                          >
+                        </label>
+                        <input
+                          class="integration-field__input"
+                          id="integration-uploadthing-token"
+                          name="token"
+                          type="password"
+                          autocomplete="new-password"
+                          spellcheck="false"
+                          autocapitalize="off"
+                          placeholder="Enter a new UploadThing token"
+                          aria-describedby="integration-uploadthing-token-help"
+                          data-secret-input
+                        />
+                        <p
+                          class="field-note integration-field__help"
+                          id="integration-uploadthing-token-help"
+                        >
+                          Stored encrypted and used only by the backend. It
+                          is never returned to this page or included in client
+                          responses.
+                        </p>
+                      </div>
+
+                      <div class="field integration-field" data-field="fileAcl">
+                        <label for="integration-uploadthing-fileAcl">
+                          New file visibility
+                          <span class="source-badge" data-source="none"
+                            >Not configured</span
+                          >
+                        </label>
+                        <select
+                          class="integration-field__input"
+                          id="integration-uploadthing-fileAcl"
+                          name="fileAcl"
+                          aria-describedby="integration-uploadthing-fileAcl-help"
+                          data-setting-input
+                        >
+                          <option value="">Loading current visibility…</option>
+                          <option value="private">Private</option>
+                          <option value="public-read">Public</option>
+                        </select>
+                        <p
+                          class="field-note integration-field__help"
+                          id="integration-uploadthing-fileAcl-help"
+                        >
+                          Public files can be opened by anyone with their link.
+                          Private files use authenticated downloads. This applies
+                          only to new uploads and is never changed automatically
+                          for provider plan limitations.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="integration-actions">
+                      <button class="btn btn--ghost btn--sm" type="button" data-action="test">
+                        Validate
+                      </button>
+                      <button class="btn btn--primary btn--sm" type="button" data-action="save" disabled>
+                        Save
+                      </button>
+                      <button class="btn btn--ghost btn--sm" type="button" data-action="clear" hidden>
+                        Clear saved settings
+                      </button>
+                    </div>
+
+                    <p
+                      class="integration-status"
+                      data-status
+                      role="status"
+                      aria-live="polite"
+                      data-state="unverified"
+                    >
+                      Not validated yet.
+                    </p>
+                    <p class="integration-error" data-error role="alert" hidden></p>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
 
           <section
@@ -1236,6 +1380,82 @@
         </main>
       </div>
     </div>
+    <div
+      class="admin-modal"
+      id="integrationVerifyModal"
+      data-portal-modal
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="integrationVerifyTitle"
+    >
+      <div class="admin-modal-content">
+        <div class="modal-heading">
+          <div>
+            <h2 id="integrationVerifyTitle">Confirm credential change</h2>
+            <p id="integrationVerifyCopy"></p>
+          </div>
+          <button
+            class="modal-close"
+            id="integrationVerifyClose"
+            type="button"
+            aria-label="Cancel"
+          >
+            ×
+          </button>
+        </div>
+        <div class="modal-form integration-verify">
+          <div class="field" id="integrationVerifyPinField">
+            <label for="integrationVerifyPin">Administrator PIN</label>
+            <input
+              class="integration-field__input"
+              id="integrationVerifyPin"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p class="field-note" id="integrationVerifyPinHelp">
+              Enter the PIN from the server environment.
+            </p>
+          </div>
+          <div class="field" id="integrationVerifyCodeField" hidden>
+            <label for="integrationVerifyCode">Email confirmation code</label>
+            <input
+              class="integration-field__input"
+              id="integrationVerifyCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              spellcheck="false"
+            />
+            <p class="field-note" id="integrationVerifyCodeHelp"></p>
+          </div>
+          <p
+            class="integration-verify__error"
+            id="integrationVerifyError"
+            role="alert"
+            hidden
+          ></p>
+        </div>
+        <div class="modal-actions">
+          <button
+            class="btn btn--ghost"
+            id="integrationVerifyCancel"
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            class="btn btn--primary"
+            id="integrationVerifySubmit"
+            type="button"
+          >
+            Send code
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div
       class="admin-modal"
       id="integrationClearModal"

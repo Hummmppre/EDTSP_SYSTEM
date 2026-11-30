@@ -5,11 +5,18 @@ const { currentVersionOf, versionFilter } = require("../lib/versioning");
 const { requiredVersion, profileWriteMiss, replaceAvatar } = require("../lib/profileMutations");
 
 const adminFilter = req => ({ _id: req.user.id, role: "admin" });
-const publicFields = "firstName lastName email role __v";
+const publicFields = "firstName lastName email role avatar __v";
 
 function publicProfile(user) {
-  const { firstName, lastName, email, role } = user;
-  return { firstName, lastName, email, role, version: currentVersionOf(user) };
+  const { firstName, lastName, email, role, avatar } = user;
+  return {
+    firstName,
+    lastName,
+    email,
+    role,
+    avatarUrl: avatar?.url || "",
+    version: currentVersionOf(user),
+  };
 }
 
 function failure(res, error, message) {

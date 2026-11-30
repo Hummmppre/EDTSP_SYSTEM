@@ -256,7 +256,7 @@
             <div>
               <h1>Cow maintenance</h1>
               <p class="page__deck">
-                The animal assigned to you, and today's feeding, water,
+                Your assigned animals and your feeding, water,
                 medication, and general care record.
               </p>
               <p
@@ -278,13 +278,13 @@
             <div class="ledger__cell">
               <span class="ledger__label">Completed tasks</span>
               <strong class="ledger__value" id="completedTasks">0/0</strong>
-              <span class="ledger__note">Daily care activities</span>
+              <span class="ledger__note">All assigned activities</span>
             </div>
 
             <div class="ledger__cell">
               <span class="ledger__label">Pending tasks</span>
               <strong class="ledger__value" id="pendingTasks">0</strong>
-              <span class="ledger__note">Still to complete today</span>
+              <span class="ledger__note">Still to complete</span>
             </div>
 
             <div class="ledger__cell">
@@ -297,47 +297,53 @@
           <div class="grid grid--split">
             <section class="panel" aria-labelledby="animal-title">
               <header class="panel__head">
-                <h2 id="animal-title">Assigned animal</h2>
+                <h2 id="animal-title">Assigned animals</h2>
                 <span class="panel__meta" id="animalMeta">Not assigned</span>
               </header>
 
+              <div id="animalList"></div>
+              <template id="animalTemplate">
               <div class="plate">
-                <span class="plate__id" id="cowPlateId">—</span>
-                <h2 id="cowPlateName">No animal assigned</h2>
+                <span class="plate__id" data-field="cowId">—</span>
+                <h3 data-field="name"></h3>
               </div>
 
               <dl class="facts">
                 <div>
-                  <dt>Animal ID</dt>
-                  <dd id="cowId">—</dd>
+                  <dt>Age (years)</dt>
+                  <dd data-field="ageYears">—</dd>
                 </div>
                 <div>
-                  <dt>Animal type</dt>
-                  <dd id="cowBreed">—</dd>
+                  <dt>Breed</dt>
+                  <dd data-field="breed">—</dd>
                 </div>
                 <div>
                   <dt>Care status</dt>
                   <dd>
-                    <span class="status-badge" id="cowCareStatus">—</span>
+                    <span class="status-badge" data-field="careStatus">—</span>
                   </dd>
                 </div>
                 <div>
                   <dt>Assigned to</dt>
-                  <dd id="profileName">Trainee name</dd>
+                  <dd data-field="assignedTraineeName"></dd>
                 </div>
+                <div><dt>Health</dt><dd data-field="healthStatus"></dd></div>
+                <div><dt>Notes</dt><dd data-field="notes"></dd></div>
               </dl>
+              </template>
             </section>
 
             <section class="panel" aria-labelledby="today-title">
               <header class="panel__head">
-                <h2 id="today-title">Today's care</h2>
+                <h2 id="today-title">Your care schedule</h2>
                 <span class="panel__meta" id="todayMeta">0 of 0 done</span>
+                <button type="button" id="refreshCare" class="btn btn--ghost">Refresh</button>
               </header>
 
               <div class="care-list" id="careList"></div>
 
               <p class="state state--inline" id="careEmpty" hidden>
-                No care activities are scheduled for today.
+                No activities assigned.
               </p>
 
               <div class="meter__track" style="margin-top: 20px">
@@ -348,7 +354,7 @@
                 ></span>
               </div>
               <p class="meter__note" id="careMeterNote">
-                No care activities scheduled today.
+                No activities assigned.
               </p>
             </section>
           </div>
@@ -373,7 +379,7 @@
               <li>
                 <span class="process__num">03</span>
                 <strong>Record the activity</strong>
-                <p>Enter details and the completion time.</p>
+                <p>An administrator records completion for your activity.</p>
               </li>
               <li>
                 <span class="process__num">04</span>

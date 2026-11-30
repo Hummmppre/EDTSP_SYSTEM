@@ -18,7 +18,6 @@ const {
     validateUploads,
     storeUploadedFile,
     deleteUploadedFiles,
-    attachFilesToApplication,
     streamDocumentFile
 } = require("../lib/documentUpload");
 
@@ -95,6 +94,7 @@ function resolveInheritedDocuments(raw, previousApplication) {
 
     const carryOver = entry => ({
         fileId: entry.file.fileId,
+        url: entry.file.url || "",
         filename: entry.file.filename,
         contentType: entry.file.contentType,
         size: entry.file.size,
@@ -170,8 +170,9 @@ function ensureDocumentEntry(application, documentType) {
     return entry;
 }
 
-// A blob may be referenced by more than one application (documents carried
-// over on re-application), so it is only discarded once nobody points at it.
+// A stored file may be referenced by more than one application (documents
+// carried over on re-application), so it is only discarded once nobody points
+// at it.
 async function deleteBlobIfUnreferenced(fileId) {
     const stillUsed = await TrainingApplication.exists({
         "documents.files.fileId": fileId
@@ -481,8 +482,8 @@ const submitApplication = async (req, res) => {
             });
         }
 
-        // Blobs are written before the record so the record never points at
-        // nothing; their ids are kept so a failed insert can undo them.
+        // Files are uploaded before the record so the record never points at
+        // nothing; their keys are kept so a failed insert can undo them.
         const storedFileIds = [];
         let documents;
 
@@ -495,7 +496,7 @@ const submitApplication = async (req, res) => {
                 const uploaded = acceptedFiles.filter(file => file.documentType === type);
 
                 for (const uploadFile of uploaded) {
-                    const fileId = await storeUploadedFile({
+                    const stored = await storeUploadedFile({
                         buffer: uploadFile.buffer,
                         filename: uploadFile.filename,
                         contentType: uploadFile.contentType,
@@ -504,10 +505,11 @@ const submitApplication = async (req, res) => {
                         documentType: type
                     });
 
-                    storedFileIds.push(fileId);
+                    storedFileIds.push(stored.key);
 
                     files.push({
-                        fileId,
+                        fileId: stored.key,
+                        url: stored.url || "",
                         filename: uploadFile.filename,
                         contentType: uploadFile.contentType,
                         size: uploadFile.size,
@@ -573,8 +575,6 @@ const submitApplication = async (req, res) => {
             if (error.unavailable) return res.status(409).json({ success: false, message: error.message });
             throw error;
         }
-
-        await attachFilesToApplication(storedFileIds, application._id);
 
         // Email problems never fail the submission.
         const applicantName = `${application.firstName} ${application.lastName}`;
@@ -742,7 +742,7 @@ const uploadApplicationDocument = async (req, res) => {
 
         const accepted = validation.files[0];
 
-        storedFileId = await storeUploadedFile({
+        const stored = await storeUploadedFile({
             buffer: accepted.buffer,
             filename: accepted.filename,
             contentType: accepted.contentType,
@@ -751,10 +751,13 @@ const uploadApplicationDocument = async (req, res) => {
             documentType
         });
 
+        storedFileId = stored.key;
+
         const entry = ensureDocumentEntry(application, documentType);
 
         entry.files.push({
-            fileId: storedFileId,
+            fileId: stored.key,
+            url: stored.url || "",
             filename: accepted.filename,
             contentType: accepted.contentType,
             size: accepted.size,
@@ -799,10 +802,7 @@ const deleteApplicationDocument = async (req, res) => {
     const version = expectedVersion(req, res);
     if (version === null) return;
     try {
-        if (
-            !mongoose.Types.ObjectId.isValid(req.params.id) ||
-            !mongoose.Types.ObjectId.isValid(req.params.fileId)
-        ) {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({
                 success: false,
                 message: "Application not found."
@@ -877,10 +877,7 @@ const deleteApplicationDocument = async (req, res) => {
 // TRAINEE: Download one of their own attached files
 const downloadApplicationDocument = async (req, res) => {
     try {
-        if (
-            !mongoose.Types.ObjectId.isValid(req.params.id) ||
-            !mongoose.Types.ObjectId.isValid(req.params.fileId)
-        ) {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({
                 success: false,
                 message: "Application not found."

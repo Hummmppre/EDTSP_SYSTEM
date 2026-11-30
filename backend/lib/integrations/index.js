@@ -4,6 +4,7 @@ const googleAuth = require("./validators/googleAuth");
 const googleCalendar = require("./validators/googleCalendar");
 const googleSheets = require("./validators/googleSheets");
 const recaptcha = require("./validators/recaptcha");
+const uploadThing = require("./validators/uploadThing");
 
 const VALIDATORS = Object.freeze({
   "google-auth": googleAuth.validate,
@@ -11,6 +12,7 @@ const VALIDATORS = Object.freeze({
   "google-calendar": googleCalendar.validate,
   "google-sheets": googleSheets.validate,
   recaptcha: recaptcha.validate,
+  uploadthing: uploadThing.validate,
 });
 
 async function validateIntegration(card, { values, context = {} } = {}) {

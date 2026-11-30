@@ -5,7 +5,7 @@ const Credential = require('../models/IntegrationCredential');
 const Google = require('../models/GoogleCalendarCredential');
 const { advanceSettings } = require('../lib/settingsVersion');
 const { updateSystemSettings } = require('../controllers/systemSettingsController');
-const { saveIntegration, clearIntegration } = require('../controllers/integrationCredentialController');
+const { requestVerification, clearIntegration } = require('../controllers/integrationCredentialController');
 const { getConnectUrl, disconnectCalendar } = require('../controllers/googleCalendarController');
 const { clearOverride } = require('../lib/integrationCredentials');
 const { disconnect, exchangeCode, signState, verifyState } = require('../lib/googleConnection');
@@ -13,7 +13,7 @@ const env = { INTEGRATION_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64')
 const { encryptFields } = require('../lib/credentialCrypto');
 
 test('all five configuration endpoints reject missing and malformed tokens before IO', async () => {
-  for (const handler of [updateSystemSettings, saveIntegration, clearIntegration, getConnectUrl, disconnectCalendar]) {
+  for (const handler of [updateSystemSettings, requestVerification, clearIntegration, getConnectUrl, disconnectCalendar]) {
     for (const version of [undefined, -1, false]) {
       const res = { status(code) { this.code = code; return this; }, json() {} };
       await handler({ params: { integration: 'brevo' }, body: { version }, query: { version } }, res);

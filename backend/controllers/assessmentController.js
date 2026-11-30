@@ -37,9 +37,11 @@ const submitAssessment = async (req, res) => {
             const contentType = sniffContentType(req.file.buffer);
             if (!contentType) return fail(400, MESSAGES.wrongType);
             const filename = safeFilename(req.file.originalname);
-            const fileId = String(await storeUploadedFile({ buffer: req.file.buffer, filename, contentType,
-                userId: req.user.id, documentType: "assessment_submission" }));
-            changes.submissionAttachment = { fileId, filename, contentType, size: req.file.size };
+            const stored = await storeUploadedFile({ buffer: req.file.buffer, filename, contentType,
+                userId: req.user.id, documentType: "assessment_submission" });
+            changes.submissionAttachment = {
+                fileId: stored.key, url: stored.url || "", filename, contentType, size: req.file.size
+            };
         }
         let assessment;
         try {

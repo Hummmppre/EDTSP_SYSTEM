@@ -508,8 +508,52 @@ async function sendCowMaintenanceAssigned({
     });
 }
 
+// Confirmation code for an integration credential change. The code is the only
+// actionable part; PINs and credential values never appear in mail.
+async function sendIntegrationVerificationCode({
+    to,
+    code,
+    integrationLabel,
+    expiresMinutes = 10,
+    requestedBy,
+    replyTo
+}) {
+    const subject = `EDTSP integration confirmation code — ${integrationLabel || "settings"}`;
+    const requestedLine = requestedBy
+        ? `This change was requested by ${requestedBy}.`
+        : "A credential change was requested from the administrator settings page.";
+
+    const text = [
+        "Hello Administrator,",
+        "",
+        requestedLine,
+        `Enter this code to finish saving the ${integrationLabel || "integration"} credentials:`,
+        "",
+        `    ${code}`,
+        "",
+        `The code expires in ${expiresMinutes} minutes and can only be used once.`,
+        "If you did not request this change, ignore this email — the current credentials stay active.",
+        "",
+        "Esperon Dairy Training"
+    ].join("\n");
+
+    const html = `
+        <div style="font-family: Georgia, 'Times New Roman', serif; color: #161c14; line-height: 1.6; max-width: 560px;">
+            <p>Hello Administrator,</p>
+            <p>${escapeHtml(requestedLine)}</p>
+            <p>Enter this code to finish saving the ${escapeHtml(integrationLabel || "integration")} credentials:</p>
+            <p style="font-size: 30px; letter-spacing: 0.24em; font-weight: bold; margin: 20px 0;">${escapeHtml(code)}</p>
+            <p>This code expires in ${escapeHtml(String(expiresMinutes))} minutes and can only be used once. If you did not request this change, ignore this email — the current credentials stay active.</p>
+            <p style="margin-top: 24px;">Esperon Dairy Training</p>
+        </div>
+    `.trim();
+
+    return sendEmail({ to, subject, text, html, replyTo });
+}
+
 module.exports = {
     sendEmail,
+    sendIntegrationVerificationCode,
     sendPasswordResetEmail,
     sendApplicationDecision,
     sendApplicationReceived,

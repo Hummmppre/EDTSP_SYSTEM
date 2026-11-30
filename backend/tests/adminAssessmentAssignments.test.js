@@ -221,8 +221,8 @@ test('a single legacy record can clear its due date, and a failed save keeps the
   assert.equal(byId('saveAssessmentEdit').disabled, false);
 });
 
-test('edit rejects over 10 MiB and appends a file at the limit without replacing the original', async () => {
-  const limit = 10 * 1024 * 1024;
+test('edit rejects over 25 MiB and appends a file at the limit without replacing the original', async () => {
+  const limit = 25 * 1024 * 1024;
   const attachment = { fileId: 'original', filename: 'Brief.pdf', contentType: 'application/pdf' };
   const extra = { fileId: 'first', filename: 'First.png', contentType: 'image/png' };
   const newest = { fileId: 'second', filename: 'Second.pdf', contentType: 'application/pdf' };
@@ -243,7 +243,7 @@ test('edit rejects over 10 MiB and appends a file at the limit without replacing
   await byId('editAssessmentForm').fire('submit');
   assert.deepEqual(calls, []);
   assert.equal(focused(), picker);
-  assert.match(byId('assessmentEditError').textContent, /10 MB/);
+  assert.match(byId('assessmentEditError').textContent, /25 MB/);
   const file = { name: newest.filename, size: limit };
   picker.files = [file];
   picker.value = file.name;

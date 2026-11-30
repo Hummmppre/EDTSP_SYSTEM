@@ -41,6 +41,7 @@ function bodyText(body) {
   return [
     error.status,
     error.message,
+    ...(Array.isArray(error.details) ? error.details.map((entry) => entry?.reason) : []),
     ...(Array.isArray(error.errors)
       ? error.errors.map((entry) => entry && entry.reason)
       : []),
@@ -83,6 +84,10 @@ function classifyApiError(status, body, api) {
     return { code: "invalid_calendar_id" };
   }
 
+  if (status === 403 && api.key === "sheets") return {
+    code: "provider_error",
+    message: "Google denied Sheets access. Check the connected account and Google Workspace API access policies, then retry.",
+  };
   if (status === 403) return { code: "missing_scope" };
 
   return { code: "provider_error" };

@@ -29,7 +29,7 @@ async function updateSystemSettings(req, res) {
   const version = requireVersion(req.body, res);
   if (version === null) return;
   const fields = {};
-  for (const key of ['googleAuthEnabled', 'recaptchaEnabled', 'emailEnabled', 'googleCalendarEnabled', 'googleSheetsEnabled']) {
+  for (const key of ['googleAuthEnabled', 'recaptchaEnabled', 'emailEnabled', 'googleCalendarEnabled', 'googleSheetsEnabled', 'uploadThingEnabled']) {
     if (typeof req.body[key] !== 'boolean') return res.status(400).json({ success: false, message: 'All settings must be true or false.' });
     fields[key] = req.body[key];
   }

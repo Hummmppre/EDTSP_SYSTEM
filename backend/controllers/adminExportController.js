@@ -207,7 +207,7 @@ async function exportToGoogleSheets(req, res) {
       });
     }
 
-    if (error.code === "not_configured") {
+    if (["not_configured", "api_disabled"].includes(error.code)) {
       return res.status(503).json({
         success: false,
         message: error.message,

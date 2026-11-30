@@ -175,6 +175,32 @@ test("clear removes overrides and restores env resolution", async () => {
   assert.equal(field.source, "environment");
 });
 
+test("UploadThing keeps its token encrypted while exposing only the nonsecret ACL", async () => {
+  const token = "uploadthing-test-secret-not-a-provider-token";
+  process.env.UPLOADTHING_TOKEN = "environment-uploadthing-token";
+
+  await saveOverride({
+    card: "uploadthing",
+    fields: { token, fileAcl: "private" },
+    version: 0, adminId: ADMIN_ID,
+  });
+
+  const metadata = await getMetadata("uploadthing");
+  const tokenField = metadata.fields.find(field => field.name === "token");
+  const aclField = metadata.fields.find(field => field.name === "fileAcl");
+  assert.equal(metadata.configured, true);
+  assert.equal(tokenField.source, "database");
+  assert.equal(Object.hasOwn(tokenField, "value"), false);
+  assert.equal(aclField.value, "private");
+  assert.ok(!JSON.stringify(metadata).includes(token));
+  assert.ok(!JSON.stringify(await IntegrationCredential.findOne({ integration: "uploadthing" }).lean()).includes(token));
+  assert.equal((await resolveField("uploadthing", "token")).value, token);
+
+  await clearOverride("uploadthing", { version: 1 });
+  assert.equal((await resolveField("uploadthing", "token")).value, "environment-uploadthing-token");
+  assert.equal((await resolveField("uploadthing", "fileAcl")).value, "public-read");
+});
+
 test("reCAPTCHA stores the site key as a public setting", async () => {
   const key = `6L${"a".repeat(38)}`;
 

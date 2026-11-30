@@ -420,8 +420,8 @@
         return;
       }
       const attachment = editAttachment.files?.[0];
-      if (attachment && attachment.size > 10 * 1024 * 1024) {
-        showMessage(editError, "The attachment must be 10 MB or smaller.");
+      if (attachment && attachment.size > 25 * 1024 * 1024) {
+        showMessage(editError, "The attachment must be 25 MB or smaller.");
         editAttachment.focus();
         return;
       }

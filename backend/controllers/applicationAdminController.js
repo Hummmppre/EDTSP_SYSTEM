@@ -435,10 +435,7 @@ const exportApplications = async (req, res) => {
 // ADMIN: Open a document attached to any application
 const downloadApplicationDocument = async (req, res) => {
     try {
-        if (
-            !mongoose.Types.ObjectId.isValid(req.params.id) ||
-            !mongoose.Types.ObjectId.isValid(req.params.fileId)
-        ) {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({
                 success: false,
                 message: "Application not found."

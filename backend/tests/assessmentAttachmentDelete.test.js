@@ -26,7 +26,7 @@ test('original and appended references are removed with one guarded increment pe
     let matchedCount = 2;
     const update = t.mock.method(Assessment, 'bulkWrite', async () => ({ matchedCount }));
     assert.equal((await request({ id: 'bad' })).status, 404);
-    assert.equal((await request({ fileId: 'bad' })).status, 400);
+    assert.equal((await request({ fileId: '' })).status, 400);
     assert.equal((await request({}, snapshot.slice(0, 1))).status, 409);
     assert.equal(update.mock.callCount(), 0);
     const result = await request({ fileId: fileId.toUpperCase() });

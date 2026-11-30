@@ -416,8 +416,8 @@
                 </section>
                 <div class="field field--full">
                   <label for="editAssessmentAttachment">Add another file (optional)</label>
-                  <input id="editAssessmentAttachment" name="attachment" type="file" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="editAssessmentAttachmentHint" />
-                  <p class="field__hint" id="editAssessmentAttachmentHint">Choose one PDF, JPG, or PNG up to 10 MB. The new file is uploaded when you save changes.</p>
+                  <input id="editAssessmentAttachment" name="attachment" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp" aria-describedby="editAssessmentAttachmentHint" />
+                  <p class="field__hint" id="editAssessmentAttachmentHint">Choose one PDF, Word, Excel or image file up to 25 MB. The new file is uploaded when you save changes.</p>
                 </div>
               </div>
               <p id="assessmentEditError" role="alert" hidden></p>
@@ -626,7 +626,7 @@
                   class="document-picker__input"
                   id="assessmentAttachment"
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
                   aria-describedby="assessmentAttachmentHint"
                 />
                 <label
@@ -644,7 +644,7 @@
                 No file selected yet.
               </p>
               <p class="field__hint" id="assessmentAttachmentHint">
-                Attach a PDF, JPG, or PNG brief for the trainees, up to 10 MB.
+                Attach a PDF, Word, Excel or image brief for the trainees, up to 25 MB.
               </p>
             </div>
 

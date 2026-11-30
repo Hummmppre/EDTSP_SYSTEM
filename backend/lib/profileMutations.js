@@ -21,8 +21,9 @@ async function replaceAvatar(req, res, model, filter, kind) {
     const validation = uploads.validateAvatar(req.file);
     if (validation.error) return res.status(400).json({ success: false, message: validation.error });
     const { buffer, contentType, size } = validation.file;
-    const fileId = await uploads.storeAvatar({ buffer, contentType, userId: req.user.id, kind });
-    const avatar = { fileId, contentType, size, updatedAt: new Date() };
+    const stored = await uploads.storeAvatar({ buffer, contentType, userId: req.user.id, kind });
+    const fileId = stored.key;
+    const avatar = { fileId, url: stored.url || '', contentType, size, updatedAt: new Date() };
     // Use the pre-image of the winning write, not an earlier read, to identify
     // the superseded blob. Never delete a possibly committed blob on DB errors.
     const previous = await model.findOneAndUpdate({ ...filter, ...versionFilter(version) },

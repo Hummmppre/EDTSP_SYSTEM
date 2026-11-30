@@ -1,15 +1,7 @@
 const IntegrationCredential = require("../models/IntegrationCredential");
 const IntegrationValidationStatus = require("../models/IntegrationValidationStatus");
 const SystemSettings = require("../models/SystemSettings");
-const { getStorageKeys } = require("./integrations/catalog");
-
-const CARD_INTEGRATIONS = [
-  "google-auth",
-  "brevo",
-  "google-calendar",
-  "google-sheets",
-  "recaptcha",
-];
+const { getStorageKeys, CARD_INTEGRATIONS } = require("./integrations/catalog");
 
 async function getValidationStatus(card) {
   if (!CARD_INTEGRATIONS.includes(card)) return null;
@@ -78,12 +70,13 @@ async function credentialUpdatedAtFor(card) {
     }
   }
 
-  if (card === "recaptcha") {
+  if (card === "recaptcha" || card === "uploadthing") {
     try {
-      const settings = await SystemSettings.findOne().select("updatedAt").lean();
+      const timestamp = card === "uploadthing" ? "uploadThingAclUpdatedAt" : "updatedAt";
+      const settings = await SystemSettings.findOne().select(timestamp).lean();
 
-      if (settings && settings.updatedAt) {
-        dates.push(new Date(settings.updatedAt));
+      if (settings && settings[timestamp]) {
+        dates.push(new Date(settings[timestamp]));
       }
     } catch (error) {
       // Metadata must still render if the settings document is unavailable.

@@ -713,7 +713,7 @@
               </div>
 
               <p class="field__hint">
-                One activity is scheduled for each selected cow.
+                Each selected cow gets one activity per selected trainee unless you remove the pair below.
               </p>
             </div>
 
@@ -761,6 +761,15 @@
             </div>
 
             <div class="field field--full">
+              <div id="pairReview">
+                <p id="pairCount" aria-live="polite"></p>
+                <details id="pairDetails">
+                  <summary>Review or remove assignments</summary>
+                  <label for="pairCow">Review trainees for cow</label>
+                  <select id="pairCow"></select>
+                  <div class="trainee-selection" id="pairChoices" role="group" aria-label="Include these trainees for this cow"></div>
+                </details>
+              </div>
               <label for="activityDescription">Description</label>
               <textarea
                 id="activityDescription"

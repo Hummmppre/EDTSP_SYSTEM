@@ -52,6 +52,44 @@ document.addEventListener("DOMContentLoaded", () => {
     let activities = [];
     let editingCow = null;
     let editingActivity = null;
+    let requestId;
+    const excludedPairs = new Set();
+    const pairCow = document.getElementById("pairCow");
+    const pairChoices = document.getElementById("pairChoices");
+    const details = document.getElementById("pairDetails");
+
+    function showPairCount(count) {
+        document.getElementById("pairCount").textContent = `${count} ${count === 1 ? 'activity' : 'activities'} to schedule`;
+    }
+    function reviewPairs() {
+        const cowIds = new Set(checkedValues("activityCows"));
+        const traineeIds = new Set(checkedValues("activityTrainees"));
+        for (const key of excludedPairs) {
+            const [cow, trainee] = key.split(":");
+            if (!cowIds.has(cow) || !traineeIds.has(trainee)) excludedPairs.delete(key);
+        }
+        showPairCount(cowIds.size * (traineeIds.size || 1) - excludedPairs.size);
+        details.hidden = !cowIds.size || !traineeIds.size;
+        if (!details.open || details.hidden) return;
+        const previous = pairCow.value;
+        pairCow.replaceChildren(...cows.filter(c => cowIds.has(c.id)).map(c => new Option(`${c.name} (${c.cowId})`, c.id)));
+        if (cowIds.has(previous)) pairCow.value = previous;
+        pairChoices.replaceChildren();
+        trainees.filter(t => traineeIds.has(t.userId)).forEach(t => appendChoice(pairChoices, {
+            name: 'includedTrainee', value: t.userId, label: t.fullName,
+            checked: !excludedPairs.has(`${pairCow.value}:${t.userId}`)
+        }));
+    }
+    pairCow.addEventListener("change", reviewPairs);
+    details.addEventListener("toggle", reviewPairs);
+    pairChoices.addEventListener("change", ({ target }) => {
+        const key = `${pairCow.value}:${target.value}`;
+        if (target.checked) excludedPairs.delete(key); else excludedPairs.add(key);
+        showPairCount(checkedValues("activityCows").length * checkedValues("activityTrainees").length - excludedPairs.size);
+    });
+    activityForm.addEventListener("change", ({ target }) => {
+        if (!editingActivity && target.closest('#activityCowSelection, #activityTraineeSelection')) reviewPairs();
+    });
 
     function authHeaders(extra = {}) {
         return {
@@ -803,6 +841,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function setActivityModalMode(activity = null) {
         editingActivity = activity;
+        document.getElementById("pairReview").hidden = Boolean(activity);
+        excludedPairs.clear();
+        if (!activity) requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+        details.open = false;
 
         const title = document.getElementById("activityModalTitle");
         const subtitle = document.getElementById("activityModalSubtitle");
@@ -917,6 +959,7 @@ document.addEventListener("DOMContentLoaded", () => {
         setActivityModalMode(null);
         renderActivityCowChoices();
         renderActivityTraineeChoices();
+        reviewPairs();
         openModal(activityModal);
     });
 
@@ -1306,6 +1349,12 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        if (!editingActivity && selectedTraineeIds.length &&
+            selectedCowIds.length * selectedTraineeIds.length === excludedPairs.size) {
+            setFormError(activityFormError, "Include at least one assignment.");
+            return;
+        }
+
         if (!descriptionInput.value.trim()) {
             setFieldError(descriptionInput, "Describe the activity.");
             descriptionInput.focus();
@@ -1335,11 +1384,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 ? statusSelect.value
                 : editingActivity.status;
         } else {
-            payload.cowIds = selectedCowIds;
+            payload.selection = { requestId, cowIds: selectedCowIds, traineeIds: selectedTraineeIds,
+                excludedPairs: [...excludedPairs].map(key => {
+                    const [cowId, traineeId] = key.split(":");
+                    return { cowId, traineeId };
+                })
+            };
 
-            if (selectedTraineeIds.length) {
-                payload.assignedTraineeIds = selectedTraineeIds;
-            }
+
         }
 
         try {

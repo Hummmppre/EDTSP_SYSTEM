@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const Assessment = require("../models/Assessment");
 const { updateAssessmentDetails, getAssessmentAttachment } = require("../controllers/assessmentAdminController");
 const { receiveAssessmentAttachment, MAX_FILE_BYTES } = require("../lib/documentUpload");
-const { EventEmitter } = require("node:events");
 const mongoose = require("mongoose");
+const { storage } = require("../lib/uploadThing");
 const { protect, adminOnly } = require("../middleware/authMiddleware");
 const router = require("../routes/assessmentRoutes");
 
@@ -99,9 +99,11 @@ test("duplicate preflight prevents any cohort write; write-time duplicates retur
 });
 
 const blobId = "507f191e810c19729de860eb";
+const utKey = "2e0fdb64-9957-4262-8e45-f372ba903ac8_extra.pdf";
 const buffer = Buffer.from("%PDF-1.7");
 const file = { originalname: "../extra.pdf", mimetype: "image/png", buffer, size: buffer.length };
-const entry = { fileId: blobId, filename: "extra.pdf", contentType: "application/pdf", size: buffer.length };
+const fileUrl = "https://example.test/extra.pdf";
+const entry = { fileId: utKey, url: fileUrl, filename: "extra.pdf", contentType: "application/pdf", size: buffer.length };
 
 function mockBucket(t) {
     const dbDescriptor = Object.getOwnPropertyDescriptor(mongoose.connection, "db");
@@ -110,21 +112,19 @@ function mockBucket(t) {
         if (dbDescriptor) Object.defineProperty(mongoose.connection, "db", dbDescriptor);
         else delete mongoose.connection.db;
     });
-    const proto = mongoose.mongo.GridFSBucket.prototype;
-    const upload = t.mock.method(proto, "openUploadStream", (name, options) => {
-        assert.equal(name, entry.filename);
-        assert.equal(options.contentType, entry.contentType);
-        assert.equal(options.metadata.documentType, "assessment");
-        const stream = Object.assign(new EventEmitter(), { id: blobId });
-        stream.end = data => { assert.equal(data, buffer); stream.emit("finish"); };
-        return stream;
-    });
-    const remove = t.mock.method(proto, "delete", async () => {});
-    return { proto, upload, remove };
+    return mongoose.mongo.GridFSBucket.prototype;
+}
+
+function mockStorage(t) {
+    const upload = t.mock.method(storage, "upload", async ({ filename, contentType }) => ({
+        key: utKey, url: fileUrl, filename, contentType, size: buffer.length
+    }));
+    const remove = t.mock.method(storage, "remove", async () => ({ success: true }));
+    return { upload, remove };
 }
 
 test("file-only PATCH stores once and appends the same reference to persisted members", async t => {
-    const { upload, remove } = mockBucket(t);
+    const { upload, remove } = mockStorage(t);
     t.mock.method(Assessment, "findById", () => query(first));
     t.mock.method(Assessment, "find", () => query([first, second]));
     const update = t.mock.method(Assessment, "updateMany", async () => ({ matchedCount: 2 }));
@@ -135,6 +135,7 @@ test("file-only PATCH stores once and appends the same reference to persisted me
         { runValidators: true, session }
     ]);
     assert.equal(upload.mock.callCount(), 1);
+    assert.equal(upload.mock.calls[0].arguments[0].metadata.documentType, "assessment");
     assert.equal(remove.mock.callCount(), 0);
 });
 
@@ -149,7 +150,7 @@ test("invalid uploads are rejected before lookup or storage", async t => {
 });
 
 test("cleanup deletes only newly stored, unreferenced files after failed writes", async t => {
-    const { remove } = mockBucket(t);
+    const { remove } = mockStorage(t);
     t.mock.method(Assessment, "findById", () => query(first));
     t.mock.method(Assessment, "find", () => query([first, second]));
     let matchedCount = 0;
@@ -159,7 +160,7 @@ test("cleanup deletes only newly stored, unreferenced files after failed writes"
     });
     let referenced = false;
     t.mock.method(Assessment, "exists", filter => {
-        assert.deepEqual(filter, { "additionalAttachments.fileId": blobId });
+        assert.deepEqual(filter, { "additionalAttachments.fileId": utKey });
         return { read: async preference => {
             assert.equal(preference, "primary");
             return referenced ? first : null;
@@ -173,15 +174,15 @@ test("cleanup deletes only newly stored, unreferenced files after failed writes"
     assert.equal(remove.mock.callCount(), 1);
     referenced = false;
     assert.equal((await patch({}, id, file)).status, 409);
-    assert.deepEqual(remove.mock.calls.map(call => String(call.arguments[0])), [blobId, blobId]);
+    assert.deepEqual(remove.mock.calls.map(call => String(call.arguments[0])), [utKey, utKey]);
 });
 
 test("attachment download selects only files on the authorized record and preserves default routes", async t => {
-    const { proto } = mockBucket(t);
+    const proto = mockBucket(t);
     const original = { ...entry, fileId: "507f191e810c19729de860ec" };
     const submission = { ...entry, fileId: "507f191e810c19729de860ed" };
     t.mock.method(Assessment, "findById", () => query({
-        ...first, attachment: original, additionalAttachments: [entry], submissionAttachment: submission
+        ...first, attachment: original, additionalAttachments: [{ ...entry, fileId: blobId }], submissionAttachment: submission
     }));
     const find = t.mock.method(proto, "find", () => ({ next: async () => ({}) }));
     const download = t.mock.method(proto, "openDownloadStream", () => ({ on() {}, pipe() {} }));

@@ -50,10 +50,15 @@ const traineeProfileSchema = new mongoose.Schema(
             trim: true
         },
 
-        // The image itself lives in GridFS; only its identity is kept here.
+        // The image itself lives in UploadThing; only its key is kept here.
         avatar: {
             fileId: {
-                type: mongoose.Schema.Types.ObjectId
+                // UploadThing keys are strings; legacy GridFS ids also cast here.
+                type: String
+            },
+            url: {
+                type: String,
+                trim: true
             },
             contentType: {
                 type: String,

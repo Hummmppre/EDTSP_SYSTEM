@@ -11,7 +11,25 @@ document.addEventListener("DOMContentLoaded", () => {
   const cancelBtn = document.getElementById("cancelAssessment");
   const form = document.getElementById("assessmentForm");
 
+  function attachmentMeta(assessment, kind, fileId) {
+    if (kind === "submission") return assessment.submissionAttachment || null;
+    if (!fileId) return assessment.attachment || null;
+    return (assessment.additionalAttachments || []).find(
+      (file) => String(file?.fileId) === String(fileId),
+    ) || null;
+  }
+
   async function fetchAssessmentAttachment(assessment, kind = "brief", fileId) {
+    const meta = attachmentMeta(assessment, kind, fileId);
+    const url = typeof meta?.url === "string" ? meta.url.trim() : "";
+    const publicUrl = /^https?:\/\//i.test(url) ? url : "";
+
+    if (publicUrl) {
+      const direct = await fetch(publicUrl).catch(() => null);
+
+      if (direct && direct.ok) return direct.blob();
+    }
+
     const token =
       localStorage.getItem("edtspToken") ||
       sessionStorage.getItem("edtspToken");
@@ -944,8 +962,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    if (attachmentFile && attachmentFile.size > 10 * 1024 * 1024) {
-      setFieldError(attachmentInput, "The attachment must be 10 MB or smaller.");
+    if (attachmentFile && attachmentFile.size > 25 * 1024 * 1024) {
+      setFieldError(attachmentInput, "The attachment must be 25 MB or smaller.");
       attachmentInput.focus();
       return;
     }

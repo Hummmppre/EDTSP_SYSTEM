@@ -1,9 +1,12 @@
-// GridFS storage for profile pictures. Everything about uploads (limits,
-// accepted types, bucket name, streaming) lives here so the controller only
-// decides who may change which avatar.
+// Profile picture uploads. New images go to UploadThing; the GridFS helpers
+// remain only so avatars stored before the migration can still be opened and
+// removed. Limits, accepted types and streaming live here so the controller
+// only decides who may change which avatar.
 
 const mongoose = require("mongoose");
 const multer = require("multer");
+const { Readable } = require("node:stream");
+const { storage, isLegacyFileId } = require("./uploadThing");
 
 const BUCKET_NAME = "traineeAvatars";
 const FIELD_NAME = "avatar";
@@ -103,32 +106,35 @@ function receiveAvatar(req, res, next) {
     });
 }
 
-function storeAvatar({
+async function storeAvatar({
     buffer,
     contentType,
     userId,
     kind = "trainee-avatar"
 }) {
-    return new Promise((resolve, reject) => {
-        const bucket = avatarsBucket();
-        const filename = `avatar-${userId}-${Date.now()}`;
-
-        const stream = bucket.openUploadStream(filename, {
-            contentType,
-            metadata: {
-                userId: String(userId),
-                kind
-            }
-        });
-
-        stream.on("error", reject);
-        stream.on("finish", () => resolve(stream.id));
-        stream.end(buffer);
+    return storage.upload({
+        buffer,
+        filename: `avatar-${userId}-${Date.now()}`,
+        contentType,
+        metadata: {
+            source: "avatar",
+            userId: String(userId),
+            kind
+        }
     });
 }
 
 async function deleteAvatarFile(fileId) {
     if (!fileId) return;
+
+    if (!isLegacyFileId(String(fileId))) {
+        try {
+            await storage.remove(String(fileId));
+        } catch (error) {
+            console.error("Delete UploadThing avatar error:", error);
+        }
+        return;
+    }
 
     try {
         await avatarsBucket().delete(
@@ -156,6 +162,48 @@ async function findAvatarFile(fileId) {
 }
 
 async function streamAvatar(res, avatar) {
+    if (!isLegacyFileId(String(avatar.fileId))) {
+        const response = await storage.fetchFile(String(avatar.fileId));
+
+        if (response.status === 404 || response.status === 410) {
+            return res.status(404).json({
+                success: false,
+                message: MESSAGES.unavailable
+            });
+        }
+
+        if (!response.ok || !response.body) {
+            throw new Error(`UploadThing avatar download failed with ${response.status}.`);
+        }
+
+        res.setHeader(
+            "Content-Type",
+            avatar.contentType || response.headers.get("content-type") || "application/octet-stream"
+        );
+        res.setHeader("Content-Length", String(avatar.size || 0));
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Cache-Control", "private, no-store");
+
+        const stream = Readable.fromWeb(response.body);
+
+        stream.on("error", error => {
+            console.error("Avatar stream error:", error);
+
+            if (res.headersSent) {
+                res.end();
+                return;
+            }
+
+            res.status(500).json({
+                success: false,
+                message: MESSAGES.unavailable
+            });
+        });
+
+        stream.pipe(res);
+        return undefined;
+    }
+
     const stored = await findAvatarFile(avatar.fileId);
 
     if (!stored) {

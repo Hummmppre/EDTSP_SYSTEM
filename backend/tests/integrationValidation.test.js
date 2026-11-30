@@ -283,14 +283,15 @@ test("Calendar separates revoked tokens, missing scopes, and disabled APIs", asy
   assert.equal(disabled.code, "api_disabled");
 });
 
-test("Sheets validates a Drive read with spreadsheet scopes", async () => {
+test("Sheets validates a resource-specific Sheets API response with export scope", async () => {
   const valid = await googleSheets.validate({
     values: fixtures.values["google-sheets"],
     context: context({
       refreshToken: "refresh-token",
       fetchImpl: routeFetch([
         ["oauth2.googleapis.com", fixtures.googleToken.sheetsSuccess],
-        ["www.googleapis.com/drive", { status: 200, body: { files: [] } }],
+        ["https://sheets.googleapis.com/v4/spreadsheets/edtsp-validation-probe?fields=spreadsheetId",
+          { status: 404, body: { error: { code: 404, status: "NOT_FOUND" } } }],
       ]),
     }),
   });
@@ -308,6 +309,28 @@ test("Sheets validates a Drive read with spreadsheet scopes", async () => {
   });
 
   assert.equal(invalid.code, "needs_reconnect");
+});
+
+test("Sheets rejects disabled APIs, ambiguous replies and Drive-shaped success without writing", async () => {
+  for (const [status, body, expected] of [
+    [403, { error: { details: [{ reason: "SERVICE_DISABLED" }] } }, "api_disabled"],
+    [403, { error: { details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } }, "missing_scope"],
+    [403, {}, "provider_error"], [404, {}, "provider_error"],
+    [200, { files: [] }, "provider_error"], [401, {}, "needs_reconnect"],
+  ]) {
+    const calls = [];
+    const result = await googleSheets.validate({ values: fixtures.values["google-sheets"],
+      context: context({ refreshToken: "refresh-token", fetchImpl: async (url, options) => {
+        calls.push([new URL(url).hostname, options.method]);
+        const token = fixtures.googleToken.sheetsSuccess;
+        return calls.length === 1 ? response(token.status, token.body) : response(status, body);
+      } }),
+    });
+    assert.deepEqual(calls, [["oauth2.googleapis.com", "POST"], ["sheets.googleapis.com", "GET"]]);
+    assert.equal(result.valid, false);
+    assert.equal(result.code, expected);
+    if (expected === "api_disabled") assert.match(result.message, /Enable sheets\.googleapis\.com/);
+  }
 });
 
 test("reCAPTCHA requires both values and valid key shapes", async () => {

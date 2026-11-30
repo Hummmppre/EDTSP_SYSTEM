@@ -38,6 +38,23 @@ async function refreshAdminAvatar(initials) {
   if (!token) return;
 
   try {
+    const profileResponse = await fetch(`${ADMIN_API_URL}/profile`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const profileData = profileResponse.ok
+      ? await profileResponse.json().catch(() => ({}))
+      : {};
+    const avatarUrl = profileData?.profile?.avatarUrl || "";
+
+    // New uploads carry a public URL; older pictures still stream through the API.
+    if (avatarUrl) {
+      if (adminAvatarObjectUrl) URL.revokeObjectURL(adminAvatarObjectUrl);
+
+      adminAvatarObjectUrl = null;
+      renderAdminAvatars(avatarUrl, initials);
+      return;
+    }
+
     const response = await fetch(`${ADMIN_API_URL}/profile/avatar`, {
       headers: { Authorization: `Bearer ${token}` },
     });

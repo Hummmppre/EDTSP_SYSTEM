@@ -22,6 +22,7 @@ const {
     deleteUploadedFile,
     streamDocumentFile
 } = require("../lib/documentUpload");
+const { sameFileId, normalizeFileId } = require("../lib/uploadThing");
 
 const NOT_ENROLLED_MESSAGE =
     "Assessments can only be assigned to trainees currently enrolled in an active training program.";
@@ -64,10 +65,10 @@ function validateAssessmentUpload(file) {
 
 async function storeAssessmentAttachment(upload, user) {
     const { filename, contentType, size, buffer, documentType } = upload.files[0];
-    const fileId = String(await storeUploadedFile({
+    const stored = await storeUploadedFile({
         filename, contentType, buffer, documentType, userId: user?.id
-    }));
-    return { fileId, filename, contentType, size };
+    });
+    return { fileId: stored.key, url: stored.url || "", filename, contentType, size };
 }
 
 // ADMIN: Create and assign an assessment
@@ -420,7 +421,7 @@ const updateAssessmentDetails = async (req, res) => {
             const update = { $inc: { __v: 1 } };
             if (fields.length) update.$set = details;
             if (upload) {
-                // Reuse the staged GridFS file if MongoDB retries the transaction.
+                // Reuse the staged upload if MongoDB retries the transaction.
                 newAttachment ??= await storeAssessmentAttachment(upload, req.user);
                 update.$push = { additionalAttachments: newAttachment };
             }
@@ -623,22 +624,23 @@ const deleteAssessmentAttachment = async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(id)) {
         return res.status(404).json({ success: false, message: "Assessment not found." });
     }
-    if (typeof fileId !== "string" || !mongoose.isObjectIdOrHexString(fileId)) {
+    if (typeof fileId !== "string" || !fileId) {
         return res.status(400).json({ success: false, message: "Invalid file ID." });
     }
 
     try {
-        const target = fileId.toLowerCase();
+        // Legacy GridFS ids are stored lowercase; UploadThing keys are exact.
+        const target = normalizeFileId(fileId);
         const cohort = await mutateCohort(id, req.body?.cohort, async ({ members, filter, options }) => {
-            if (!members.some(m => m.attachment?.fileId === target || m.additionalAttachments?.some(f => f.fileId === target))) {
+            if (!members.some(m => sameFileId(m.attachment?.fileId, target) || m.additionalAttachments?.some(f => sameFileId(f.fileId, target)))) {
                 throw new AssessmentError(404, "This assessment has no matching brief file.");
             }
             // Touch every member to serialize against grades/submissions, even when
             // historical members have different files. Increment once per record.
             const writes = members.map((m, i) => ({ updateOne: {
                 filter: filter.$or[i], update: { $inc: { __v: 1 },
-                    ...(m.attachment?.fileId === target && { $unset: { attachment: "" } }),
-                    ...(m.additionalAttachments?.some(f => f.fileId === target) && { $pull: { additionalAttachments: { fileId: target } } })
+                    ...(sameFileId(m.attachment?.fileId, target) && { $unset: { attachment: "" } }),
+                    ...(m.additionalAttachments?.some(f => sameFileId(f.fileId, target)) && { $pull: { additionalAttachments: { fileId: target } } })
                 }
             } }));
             const result = await Assessment.bulkWrite(writes, options);
@@ -688,13 +690,13 @@ const getAssessmentAttachment = async (req, res) => {
         const fileId = req.query?.fileId;
         let targetFile = isSubmission ? assessment.submissionAttachment : assessment.attachment;
         if (fileId !== undefined) {
-            if (typeof fileId !== "string" || !mongoose.isObjectIdOrHexString(fileId)) {
+            if (typeof fileId !== "string" || !fileId) {
                 return res.status(400).json({ success: false, message: "Invalid file ID." });
             }
             const candidates = isSubmission
                 ? [assessment.submissionAttachment]
                 : [assessment.attachment, ...(assessment.additionalAttachments || [])];
-            targetFile = candidates.find(file => file?.fileId === fileId.toLowerCase());
+            targetFile = candidates.find(file => sameFileId(file?.fileId, fileId));
         }
 
         if (!targetFile || !targetFile.fileId) {

@@ -12,6 +12,7 @@ const integrationCredentialSchema = new mongoose.Schema(
         "brevo",
         "google-calendar",
         "recaptcha",
+        "uploadthing",
       ],
     },
     ciphertext: { type: String, required: true },

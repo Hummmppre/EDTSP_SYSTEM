@@ -101,7 +101,14 @@ document.addEventListener("DOMContentLoaded", () => {
     return `${value} B`;
   }
 
-  async function fetchDocumentBlob(applicationId, fileId, button, busyLabel) {
+  // UploadThing public links can be requested directly; older uploads have no
+  // url and still need the authenticated proxy route.
+  function documentPublicUrl(file) {
+    const url = typeof file?.url === "string" ? file.url.trim() : "";
+    return /^https?:\/\//i.test(url) ? url : "";
+  }
+
+  async function fetchDocumentBlob(applicationId, file, button, busyLabel) {
     const label = button.textContent;
 
     button.disabled = true;
@@ -109,10 +116,21 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.documentsError.hidden = true;
 
     try {
-      const response = await fetch(
-        `${API_BASE}/admin/applications/${applicationId}/documents/${fileId}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
+      const publicUrl = documentPublicUrl(file);
+      let response = null;
+
+      if (publicUrl) {
+        response = await fetch(publicUrl).catch(() => null);
+
+        if (response && !response.ok) response = null;
+      }
+
+      if (!response) {
+        response = await fetch(
+          `${API_BASE}/admin/applications/${applicationId}/documents/${encodeURIComponent(file.fileId)}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+      }
 
       if (response.status === 401) {
         localStorage.removeItem("edtspToken");
@@ -141,8 +159,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function downloadDocument(applicationId, fileId, filename, button) {
-    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Preparing…");
+  async function downloadDocument(applicationId, file, filename, button) {
+    const blob = await fetchDocumentBlob(applicationId, file, button, "Preparing…");
 
     if (!blob) return;
 
@@ -158,11 +176,18 @@ document.addEventListener("DOMContentLoaded", () => {
     URL.revokeObjectURL(url);
   }
 
-  async function viewDocument(applicationId, fileId, button) {
+  async function viewDocument(applicationId, file, button) {
+    const publicUrl = documentPublicUrl(file);
+
+    if (publicUrl) {
+      window.open(publicUrl, "_blank", "noopener");
+      return;
+    }
+
     // Open the tab before awaiting the fetch so the click still counts as a
     // user gesture and the browser does not block the new tab.
     const viewer = window.open("", "_blank");
-    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Opening…");
+    const blob = await fetchDocumentBlob(applicationId, file, button, "Opening…");
 
     if (!blob) {
       if (viewer && !viewer.closed) viewer.close();
@@ -220,7 +245,7 @@ document.addEventListener("DOMContentLoaded", () => {
         name.title = `View ${file.filename}`;
         name.setAttribute("aria-label", `View ${file.filename}`);
         name.addEventListener("click", () =>
-          viewDocument(application._id, file.fileId, name),
+          viewDocument(application._id, file, name),
         );
 
         const meta = document.createElement("span");
@@ -233,7 +258,7 @@ document.addEventListener("DOMContentLoaded", () => {
         view.textContent = "View";
         view.setAttribute("aria-label", `View ${file.filename}`);
         view.addEventListener("click", () =>
-          viewDocument(application._id, file.fileId, view),
+          viewDocument(application._id, file, view),
         );
 
         const download = document.createElement("button");
@@ -243,7 +268,7 @@ document.addEventListener("DOMContentLoaded", () => {
         download.addEventListener("click", () =>
           downloadDocument(
             application._id,
-            file.fileId,
+            file,
             file.filename,
             download,
           ),

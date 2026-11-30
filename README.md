@@ -19,9 +19,13 @@ The API runs on `http://localhost:5000` by default.
 | `PORT` | API port (defaults to `5000`) |
 | `MONGODB_URI` | MongoDB connection string |
 | `JWT_SECRET` | Secret used to sign login tokens |
+| `UPLOADTHING_TOKEN` | Server-only UploadThing token used for document and avatar storage |
+| `UPLOADTHING_ACL` | Visibility for newly uploaded files: `public-read` (default) or `private` |
 | `BREVO_API_KEY` | Brevo transactional email API key |
 | `INTEGRATION_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters) used to encrypt credentials saved from System settings and the connected Google account refresh token |
 | `MAIL_FROM` | Sender identity, e.g. `Esperon Dairy Training Student Portal <no-reply@example.com>` |
+| `SU_PIN` | Administrator PIN required before an integration credential change can be confirmed |
+| `SU_EMAIL` | Address that receives the six-digit confirmation code for an integration credential change |
 | `GOOGLE_CLIENT_ID` | Google Sign-In OAuth client ID |
 | `RECAPTCHA_SECRET_KEY` | reCAPTCHA secret key (env fallback) |
 | `RECAPTCHA_SITE_KEY` | reCAPTCHA site key (env fallback; the database value is public) |
@@ -60,6 +64,33 @@ Rate limiting uses the shared `rateLimitCounters` MongoDB collection whenever
 enforces the same counters. Counters expire automatically; set
 `RATE_LIMIT_STORE=memory` only for a single-process test environment. Behind a
 proxy, set `TRUST_PROXY` so limits see the real client IP.
+
+## File storage (UploadThing)
+
+Application documents, assessment attachments and profile pictures are stored in
+UploadThing. Browsers still upload to the existing multipart API routes; the
+backend validates the bytes and forwards them with `backend/lib/uploadThing.js`,
+so `UPLOADTHING_TOKEN` never reaches client code.
+
+Uploads default to UploadThing's **public-read** ACL to preserve existing
+behavior. Authorized admins can validate and save the server token and choose
+**Public** or **Private** visibility for new uploads in System settings. The
+token is encrypted at rest, masked in the UI, excluded from API metadata, and
+never logged. The nonsecret ACL may come from the environment or the saved
+override. Visibility applies only to new files; existing files are unchanged.
+Uploads never switch from Private to Public automatically, including after a
+provider or plan rejection. If a saved ACL cannot be read, uploads fail closed
+instead of falling back to public access.
+
+The UI opens Public files through their stored URL. Private uploads have no
+public URL and use the existing authenticated download routes, which request a
+short-lived signed URL on the server before streaming the bytes. Files stored
+in GridFS before this change have no URL and remain readable through those
+routes. Treat all file links as sensitive.
+
+Application documents and assessment attachments accept PDF, Word, Excel, JPG,
+PNG and WebP up to 25 MB per file (50 MB per application). Profile pictures stay
+limited to JPG, PNG and WebP up to 2 MB.
 
 ## Email (Brevo)
 

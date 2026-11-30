@@ -1,4 +1,5 @@
 const { google } = require("googleapis");
+const { GOOGLE_APIS, classifyApiError } = require("./integrations/googleApis");
 
 const {
   integrationError,
@@ -101,11 +102,16 @@ async function createExportSpreadsheet({ title, tabName, values }) {
       await markConnectionInvalid(auth);
     }
 
-    const friendly = new Error(googleErrorMessage(error));
+    const failure = classifyApiError(error.response?.status, error.response?.data || { error: { message: error.message } }, GOOGLE_APIS.sheets);
+    const friendly = new Error(failure.message || (failure.code === "missing_scope"
+      ? "Reconnect Google in System settings and approve Sheets access, then export again."
+      : googleErrorMessage(error)));
 
     friendly.code = isDeadCredentialError(error)
       ? "needs_reconnect"
-      : isMissingScopeError(error)
+      : failure.code === "api_disabled" || failure.code === "needs_reconnect"
+        ? failure.code
+      : failure.code === "missing_scope" || isMissingScopeError(error)
         ? "missing_scope"
         : "google_error";
     friendly.cause = error;

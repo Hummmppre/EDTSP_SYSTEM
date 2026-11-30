@@ -8,7 +8,8 @@ const {
 } = require("../controllers/systemSettingsController");
 const {
   testIntegration,
-  saveIntegration,
+  requestVerification,
+  confirmVerification,
   clearIntegration,
   listAudit,
 } = require("../controllers/integrationCredentialController");
@@ -37,13 +38,21 @@ router.post(
   integrationValidationLimiter,
   testIntegration,
 );
-router.put(
-  "/integrations/:integration",
+router.post(
+  "/integrations/:integration/verification",
   apiWriteLimiter,
   protect,
   adminOnly,
   integrationValidationLimiter,
-  saveIntegration,
+  requestVerification,
+);
+router.post(
+  "/integrations/:integration/verification/confirm",
+  apiWriteLimiter,
+  protect,
+  adminOnly,
+  integrationValidationLimiter,
+  confirmVerification,
 );
 router.delete(
   "/integrations/:integration",

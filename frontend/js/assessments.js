@@ -81,6 +81,12 @@ function attachmentMetaFor(assessment, kind) {
         : assessment.attachment;
 }
 
+function publicAttachmentUrlFor(assessment, kind) {
+    const meta = attachmentMetaFor(assessment, kind);
+    const url = typeof meta?.url === "string" ? meta.url.trim() : "";
+    return /^https?:\/\//i.test(url) ? url : "";
+}
+
 function attachmentUrlFor(assessment, kind) {
     const suffix = kind === "submission" ? "?kind=submission" : assessment.attachment?.fileId
         ? `?fileId=${encodeURIComponent(assessment.attachment.fileId)}` : "";
@@ -88,6 +94,14 @@ function attachmentUrlFor(assessment, kind) {
 }
 
 async function viewAssessmentAttachment(assessment, button, kind = "brief") {
+    // Public uploads open directly; older files still stream through the API.
+    const publicUrl = publicAttachmentUrlFor(assessment, kind);
+
+    if (publicUrl) {
+        window.open(publicUrl, "_blank", "noopener");
+        return;
+    }
+
     const token =
         localStorage.getItem("edtspToken") ||
         sessionStorage.getItem("edtspToken");
@@ -157,20 +171,37 @@ async function downloadAssessmentAttachment(assessment, button, kind = "brief") 
 
     const label = button.textContent;
     const attachmentMeta = attachmentMetaFor(assessment, kind);
+    const publicUrl = publicAttachmentUrlFor(assessment, kind);
 
     button.disabled = true;
     button.textContent = "Preparing…";
 
     try {
-        const response = await fetch(attachmentUrlFor(assessment, kind), {
-            headers: { Authorization: `Bearer ${token}` }
-        });
+        let blob = null;
 
-        if (!response.ok) {
-            throw new Error("That attachment could not be downloaded.");
+        if (publicUrl) {
+            try {
+                const direct = await fetch(publicUrl);
+
+                if (direct.ok) blob = await direct.blob();
+            } catch (error) {
+                // Fall back to the authenticated route below.
+            }
         }
 
-        const url = URL.createObjectURL(await response.blob());
+        if (!blob) {
+            const response = await fetch(attachmentUrlFor(assessment, kind), {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+
+            if (!response.ok) {
+                throw new Error("That attachment could not be downloaded.");
+            }
+
+            blob = await response.blob();
+        }
+
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
 
         link.href = url;

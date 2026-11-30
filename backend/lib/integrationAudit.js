@@ -1,7 +1,7 @@
 const IntegrationAudit = require("../models/IntegrationAudit");
 const { isCard } = require("./integrations/catalog");
 
-const ACTIONS = new Set(["test", "save", "clear"]);
+const ACTIONS = new Set(["test", "verify", "save", "clear"]);
 const OUTCOMES = new Set(["success", "failure"]);
 
 function bounded(value, max) {

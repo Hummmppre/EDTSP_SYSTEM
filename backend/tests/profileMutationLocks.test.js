@@ -32,7 +32,7 @@ for (const [handler, model, identity] of [[admin.uploadAdminAvatar, User, { _id:
     test(handler.name + ' removes only the losing upload or superseded avatar', async t => {
         const request = req({ version: '4' });
         request.file = { buffer: Buffer.from('89504e470000000000000000', 'hex'), size: 12 };
-        t.mock.method(uploads, 'storeAvatar', async () => 'upload');
+        t.mock.method(uploads, 'storeAvatar', async () => ({ key: 'upload', url: 'https://example.test/upload' }));
         const deleted = [];
         t.mock.method(uploads, 'deleteAvatarFile', async file => deleted.push(file));
         let previous = null;

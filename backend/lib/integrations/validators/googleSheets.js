@@ -2,7 +2,7 @@ const { fetchProvider, ProviderTransportError } = require("../http");
 const { validResult, invalidResult, awaitingConnectionResult } = require("../result");
 const { verifyClientPair, refreshAccessToken } = require("../googleToken");
 const { hasServiceAccess } = require("../googleScopes");
-const { readErrorCode } = require("./googleCalendar");
+const { GOOGLE_APIS, SHEETS_PROBE_URL, classifyApiError } = require("../googleApis");
 
 async function validate({ values, context = {} }) {
   const now = context.now ? context.now() : new Date();
@@ -53,7 +53,7 @@ async function validate({ values, context = {} }) {
 
   checks.push({ step: "token", ok: true, code: "ok" });
 
-  if (!hasServiceAccess("sheets", token.scopes)) {
+  if (!token.scopes.length || !hasServiceAccess("sheets", token.scopes)) {
     checks.push({ step: "scope", ok: false, code: "missing_scope" });
 
     return invalidResult({ code: "missing_scope", checks, now });
@@ -61,7 +61,7 @@ async function validate({ values, context = {} }) {
 
   try {
     const response = await fetchProvider(
-      "https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)",
+      SHEETS_PROBE_URL,
       {
         method: "GET",
         headers: {
@@ -73,18 +73,24 @@ async function validate({ values, context = {} }) {
       },
     );
 
-    if (response.status === 200) {
+    // The probe deliberately names a nonexistent sheet. Only a canonical
+    // resource miss (not an arbitrary 403/404) demonstrates API reachability.
+    const errorBody = response.body?.error;
+    const failure = classifyApiError(response.status, response.body, GOOGLE_APIS.sheets);
+    if ((response.status === 404 && errorBody?.code === 404 &&
+         errorBody.status === "NOT_FOUND" && failure.code === "provider_error") ||
+        (response.status === 200 && response.body?.spreadsheetId === "edtsp-validation-probe")) {
       checks.push({ step: "read", ok: true, code: "ok" });
 
       return validResult({
         checks,
         message:
-          "Google Drive accepted these credentials. Spreadsheet API enablement is not checked.",
+          "Google Sheets API is reachable and the token has export permission. No spreadsheet was created.",
         now,
       });
     }
 
-    return readFailure(readErrorCode(response.status, response.body, false), checks, now);
+    return readFailure(failure.code, checks, now, failure.message);
   } catch (error) {
     const code =
       error instanceof ProviderTransportError ? error.code : "provider_error";
@@ -93,10 +99,10 @@ async function validate({ values, context = {} }) {
   }
 }
 
-function readFailure(code, checks, now) {
+function readFailure(code, checks, now, message) {
   checks.push({ step: "read", ok: false, code });
 
-  return invalidResult({ code, checks, now });
+  return invalidResult({ code, message, checks, now });
 }
 
 module.exports = { validate };

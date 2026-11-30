@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const { createHash } = require("node:crypto");
+const { parseSelection } = require("../lib/activitySelection");
 const Cow = require("../models/Cow");
 const MaintenanceActivity = require("../models/MaintenanceActivity");
 const User = require("../models/User");
@@ -29,7 +31,7 @@ function cleanText(value) {
 }
 
 function objectIds(values) {
-    const ids = [...new Set((values || []).map(value => cleanText(value)))];
+    const ids = [...new Set((values || []).map(value => cleanText(value).toLowerCase()))];
 
     return {
         ids,
@@ -579,8 +581,13 @@ const createActivity = async (req, res) => {
     try {
         const body = req.body || {};
 
+        const selection = parseSelection(body.selection);
+        if (body.selection !== undefined && (!selection ||
+            ["cowId", "cowIds", "assignedTrainee", "assignedTraineeIds"].some(key => key in body))) {
+            return res.status(400).json({ success: false, message: "Choose a valid set of activity assignments." });
+        }
         const cowSelection = objectIds(
-            Array.isArray(body.cowIds) ? body.cowIds : [body.cowId]
+            selection ? selection.cowIds : Array.isArray(body.cowIds) ? body.cowIds : [body.cowId]
         );
 
         if (!cowSelection.ids.length || !cowSelection.valid) {
@@ -627,7 +634,7 @@ const createActivity = async (req, res) => {
         }
 
         const traineeSelection = objectIds(
-            Array.isArray(body.assignedTraineeIds)
+            selection ? selection.traineeIds : Array.isArray(body.assignedTraineeIds)
                 ? body.assignedTraineeIds
                 : cleanText(body.assignedTrainee)
                 ? [body.assignedTrainee]
@@ -660,25 +667,47 @@ const createActivity = async (req, res) => {
         // trainee chosen, the cow's own assignment is reused as before.
         const schedule = cows.flatMap(cow =>
             chosenTrainees.length
-                ? chosenTrainees.map(trainee => ({
+                ? chosenTrainees.filter(trainee => !selection?.excluded.has(`${cow._id}:${trainee._id}`)).map(trainee => ({
                       cow,
                       traineeId: trainee._id
                   }))
                 : [{ cow, traineeId: cow.assignedTrainee }]
         );
 
+        if (selection && !chosenTrainees.length) {
+            for (const id of new Set(cows.filter(c => c.assignedTrainee).map(c => String(c.assignedTrainee)))) {
+                const resolved = await resolveAssignableTrainee(id);
+                if (resolved.error) return res.status(400).json({ success: false, message: resolved.error });
+            }
+        }
+
         const saved = [];
         const calendarWarnings = [];
 
         for (const { cow, traineeId } of schedule) {
-            const activity = await MaintenanceActivity.create({
-                cow: cow._id,
-                type,
-                description,
-                scheduledFor,
-                assignedTrainee: traineeId || null,
-                recordedBy: req.user && req.user.id
-            });
+            // Mongo's unique _id index prevents duplicate pairs on retries,
+            // including simultaneous submissions. Legacy inserts keep their IDs.
+            const pairId = selection && createHash("sha256").update(JSON.stringify([
+                "maintenance-selection-v1", selection.requestId, String(cow._id), traineeId ? String(traineeId) : null,
+                type, description, scheduledFor.toISOString()
+            ])).digest("hex").slice(0, 24);
+            let activity;
+            try {
+                activity = await MaintenanceActivity.create({
+                    ...(pairId && { _id: pairId }),
+                    cow: cow._id, type, description, scheduledFor,
+                    assignedTrainee: traineeId || null,
+                    recordedBy: req.user && req.user.id
+                });
+
+            } catch (error) {
+                if (!pairId || error.code !== 11000) throw error;
+                activity = await MaintenanceActivity.findById(pairId).populate("cow", "cowId name").populate("assignedTrainee", "firstName lastName");
+                if (!activity) throw error;
+                if (!activity.calendarSyncedAt) calendarWarnings.push("An existing activity has not synced to Google Calendar.");
+                saved.push(activityRow(activity));
+                continue;
+            }
 
             await activity.populate("cow", "cowId name");
             await activity.populate(

@@ -4,6 +4,7 @@ const CARD_INTEGRATIONS = [
   "google-calendar",
   "google-sheets",
   "recaptcha",
+  "uploadthing",
 ];
 
 const STORAGE_INTEGRATIONS = [
@@ -12,6 +13,7 @@ const STORAGE_INTEGRATIONS = [
   "brevo",
   "google-calendar",
   "recaptcha",
+  "uploadthing",
 ];
 
 const FIELD_MAX_LENGTH = 512;
@@ -64,6 +66,19 @@ const INTEGRATIONS = Object.freeze({
     required: ["clientId", "clientSecret"],
     storageKeys: ["google-oauth"],
     sharedWith: ["google-calendar"],
+  },
+  uploadthing: {
+    label: "UploadThing",
+    fields: {
+      token: { env: "UPLOADTHING_TOKEN", storage: "uploadthing" },
+      fileAcl: {
+        env: "UPLOADTHING_ACL",
+        setting: "uploadThingAcl",
+        default: "public-read",
+      },
+    },
+    required: ["token", "fileAcl"],
+    storageKeys: ["uploadthing"],
   },
   recaptcha: {
     label: "reCAPTCHA",

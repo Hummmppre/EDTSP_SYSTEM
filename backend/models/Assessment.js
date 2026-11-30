@@ -70,6 +70,7 @@ dueDate: {
         // the assessment is assigned. All trainees in one assignment share it.
         attachment: {
             fileId: { type: String },
+            url: { type: String, default: "" },
             filename: { type: String, default: "" },
             contentType: { type: String, default: "" },
             size: { type: Number, default: 0 }
@@ -78,6 +79,7 @@ dueDate: {
         additionalAttachments: [{
             _id: false,
             fileId: { type: String, required: true },
+            url: { type: String, default: "" },
             filename: { type: String, required: true },
             contentType: { type: String, required: true },
             size: { type: Number, required: true, min: 1 }
@@ -97,6 +99,7 @@ dueDate: {
 
         submissionAttachment: {
             fileId: { type: String },
+            url: { type: String, default: "" },
             filename: { type: String, default: "" },
             contentType: { type: String, default: "" },
             size: { type: Number, default: 0 }

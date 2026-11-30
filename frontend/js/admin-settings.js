@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const googleAuthToggle = document.getElementById("googleAuthToggle");
   const recaptchaToggle = document.getElementById("recaptchaToggle");
   const emailToggle = document.getElementById("emailToggle");
+  const uploadThingToggle = document.getElementById("uploadThingToggle");
   const googleCalendarToggle = document.getElementById("googleCalendarToggle");
   const googleCalendarStatus = document.getElementById("googleCalendarStatus");
   const googleSheetsToggle = document.getElementById("googleSheetsToggle");
@@ -34,6 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
     emailEnabled: true,
     googleCalendarEnabled: true,
     googleSheetsEnabled: true,
+    uploadThingEnabled: true,
   };
 
   // Shared Google connection status, including per-service authorization.
@@ -82,7 +84,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderServiceStatus(element, label, status) {
-    if (element) element.textContent = statusText(label, status);
+    if (!element) return;
+    element.textContent = statusText(label, status);
+    if (element === googleSheetsStatus && status?.connected) {
+      element.textContent += " Select Validate to check the Google Sheets API without creating a spreadsheet.";
+    }
   }
 
   function missingScopeWarning() {
@@ -331,6 +337,7 @@ document.addEventListener("DOMContentLoaded", () => {
         emailEnabled: data.settings.emailEnabled !== false,
         googleCalendarEnabled: data.settings.googleCalendarEnabled !== false,
         googleSheetsEnabled: data.settings.googleSheetsEnabled !== false,
+        uploadThingEnabled: data.settings.uploadThingEnabled !== false,
       };
 
       googleAuthToggle.checked = savedSettings.googleAuthEnabled;
@@ -338,6 +345,7 @@ document.addEventListener("DOMContentLoaded", () => {
       emailToggle.checked = savedSettings.emailEnabled;
       googleCalendarToggle.checked = savedSettings.googleCalendarEnabled;
       googleSheetsToggle.checked = savedSettings.googleSheetsEnabled;
+      uploadThingToggle.checked = savedSettings.uploadThingEnabled;
 
       if (data.integrations) {
         applyIntegrationMetadata(data.integrations);
@@ -357,6 +365,7 @@ document.addEventListener("DOMContentLoaded", () => {
       emailEnabled: emailToggle.checked,
       googleCalendarEnabled: googleCalendarToggle.checked,
       googleSheetsEnabled: googleSheetsToggle.checked,
+      uploadThingEnabled: uploadThingToggle.checked,
     };
 
     let saved = false;
@@ -367,6 +376,7 @@ document.addEventListener("DOMContentLoaded", () => {
       emailToggle.disabled = true;
       googleCalendarToggle.disabled = true;
       googleSheetsToggle.disabled = true;
+      uploadThingToggle.disabled = true;
 
       showMessage("Saving settings...");
 
@@ -383,6 +393,7 @@ document.addEventListener("DOMContentLoaded", () => {
           emailEnabled: nextSettings.emailEnabled,
           googleCalendarEnabled: nextSettings.googleCalendarEnabled,
           googleSheetsEnabled: nextSettings.googleSheetsEnabled,
+          uploadThingEnabled: nextSettings.uploadThingEnabled,
         }),
       });
 
@@ -404,6 +415,7 @@ document.addEventListener("DOMContentLoaded", () => {
       emailToggle.checked = savedSettings.emailEnabled;
       googleCalendarToggle.checked = savedSettings.googleCalendarEnabled;
       googleSheetsToggle.checked = savedSettings.googleSheetsEnabled;
+      uploadThingToggle.checked = savedSettings.uploadThingEnabled;
 
       showMessage(error.message, true);
     } finally {
@@ -412,6 +424,7 @@ document.addEventListener("DOMContentLoaded", () => {
       emailToggle.disabled = false;
       googleCalendarToggle.disabled = false;
       googleSheetsToggle.disabled = false;
+      uploadThingToggle.disabled = false;
     }
 
     if (!saved || !connectService) return;
@@ -485,6 +498,7 @@ document.addEventListener("DOMContentLoaded", () => {
     saveSettings("calendar"),
   );
   googleSheetsToggle.addEventListener("change", () => saveSettings("sheets"));
+  uploadThingToggle.addEventListener("change", () => saveSettings());
 
   if (googleAccountConnectBtn) {
     googleAccountConnectBtn.addEventListener("click", () =>
@@ -558,6 +572,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "google-calendar": "Google Calendar",
     "google-sheets": "Google Sheets",
     recaptcha: "reCAPTCHA",
+    uploadthing: "UploadThing",
   };
 
   const integrationState = new Map();
@@ -614,7 +629,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const rateLimited = Date.now() < state.rateLimitedUntil;
     const disabled = Boolean(state.busy) || rateLimited;
     const actions = state.root.querySelectorAll("[data-action]");
-    const inputs = state.root.querySelectorAll("[data-secret-input]");
+    const inputs = state.root.querySelectorAll("[data-secret-input], [data-setting-input]");
 
     actions.forEach((button) => {
       button.disabled = disabled;
@@ -661,7 +676,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     state.root.querySelectorAll("[data-field]").forEach((fieldEl) => {
-      const input = fieldEl.querySelector("[data-secret-input]");
+      const input = fieldEl.querySelector("[data-secret-input], [data-setting-input]");
       const help = fieldEl.querySelector(".integration-field__help");
 
       if (input) input.removeAttribute("aria-invalid");
@@ -687,7 +702,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const fieldEl = state.root.querySelector(`[data-field="${error.field}"]`);
 
       if (fieldEl) {
-        const input = fieldEl.querySelector("[data-secret-input]");
+        const input = fieldEl.querySelector("[data-secret-input], [data-setting-input]");
         const help = fieldEl.querySelector(".integration-field__help");
 
         if (help) {
@@ -726,7 +741,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const last = state.metadata.lastValidation;
       const at = last.checkedAt ? relativeTime(last.checkedAt) : "";
 
-      if (last.state === "valid") {
+      if (card === "google-sheets" && last.state === "valid" && last.message?.includes("Google Drive")) {
+        text = "The previous check tested Drive, not Sheets. Validate again to check the Google Sheets API.";
+      } else if (last.state === "valid") {
         text = `Validated ${at}. ${last.message || ""}`.trim();
         statusState = "valid";
       } else if (last.state === "invalid") {
@@ -773,7 +790,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const name = fieldEl.dataset.field;
       const field = fieldMetadata.get(name);
       const badge = fieldEl.querySelector("[data-source]");
-      const input = fieldEl.querySelector("[data-secret-input]");
+      const input = fieldEl.querySelector("[data-secret-input], [data-setting-input]");
       const source = field ? field.source : state.metadata ? "none" : "unknown";
 
       if (badge) {
@@ -785,6 +802,8 @@ document.addEventListener("DOMContentLoaded", () => {
               ? "Server environment · ••••••••"
               : source === "unknown" ? "Source unavailable" : "Not configured";
       }
+
+      if (input?.matches("[data-setting-input]")) return;
 
       if (input && !input.value) {
         const label = (badge ? badge.parentElement.textContent : name)
@@ -819,12 +838,30 @@ document.addEventListener("DOMContentLoaded", () => {
     updateCardControls(card);
   }
 
+  function renderUploadThingStatus(card, metadata) {
+    if (card !== "uploadthing") return;
+    const status = document.getElementById("uploadThingConfiguredStatus");
+    if (!status) return;
+    const tokenField = metadata.fields?.find(field => field.name === "token");
+    const aclField = metadata.fields?.find(field => field.name === "fileAcl");
+    const configured = Boolean(metadata.configured && tokenField?.configured);
+    const visibility = aclField?.value === "private" ? "Private" : "Public";
+    status.textContent = configured ? `Configured · ${visibility} files` : "Not configured";
+    status.dataset.source = configured ? tokenField.source : "none";
+  }
+
   function applyMetadata(card, metadata) {
     const state = getState(card);
 
     if (!state || !metadata) return;
 
     state.metadata = metadata;
+    if (card === "uploadthing") {
+      const select = document.getElementById("integration-uploadthing-fileAcl");
+      const configured = metadata.fields?.find(field => field.name === "fileAcl");
+      if (select) select.value = configured?.value || "public-read";
+    }
+    renderUploadThingStatus(card, metadata);
     state.localResult = null;
     clearCardError(card);
     renderCard(card);
@@ -845,11 +882,18 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!state) return fields;
 
     state.root.querySelectorAll("[data-field]").forEach((fieldEl) => {
-      const input = fieldEl.querySelector("[data-secret-input]");
+      const input = fieldEl.querySelector("[data-secret-input], [data-setting-input]");
 
       if (!input) return;
 
       const value = input.value.trim();
+      if (input.matches("[data-setting-input]")) {
+        const saved = state.metadata?.fields?.find(
+          field => field.name === fieldEl.dataset.field,
+        );
+        if (value && value !== saved?.value) fields[fieldEl.dataset.field] = value;
+        return;
+      }
 
       if (value) fields[fieldEl.dataset.field] = value;
     });
@@ -1016,52 +1060,325 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function saveCard(card) {
-    const fields = readFields(card);
-    if (!encryptionConfigured || getState(card)?.localResult?.valid !== true) return;
+  /* ---------- Two-step credential verification ---------- */
+
+  const verifyModal = document.getElementById("integrationVerifyModal");
+  const verifyTitle = document.getElementById("integrationVerifyTitle");
+  const verifyCopy = document.getElementById("integrationVerifyCopy");
+  const verifyPinField = document.getElementById("integrationVerifyPinField");
+  const verifyPin = document.getElementById("integrationVerifyPin");
+  const verifyPinHelp = document.getElementById("integrationVerifyPinHelp");
+  const verifyCodeField = document.getElementById(
+    "integrationVerifyCodeField",
+  );
+  const verifyCode = document.getElementById("integrationVerifyCode");
+  const verifyCodeHelp = document.getElementById("integrationVerifyCodeHelp");
+  const verifyError = document.getElementById("integrationVerifyError");
+  const verifySubmit = document.getElementById("integrationVerifySubmit");
+  const verifyCancel = document.getElementById("integrationVerifyCancel");
+  const verifyClose = document.getElementById("integrationVerifyClose");
+
+  const verifyState = {
+    card: null,
+    step: "pin",
+    challengeId: null,
+    busy: false,
+    returnFocus: null,
+  };
+
+  function setVerificationError(message) {
+    if (!verifyError) return;
+
+    verifyError.textContent = message || "";
+    verifyError.hidden = !message;
+  }
+
+  function setVerificationBusy(busy) {
+    verifyState.busy = busy;
+
+    if (verifyPin) verifyPin.disabled = busy;
+    if (verifyCode) verifyCode.disabled = busy;
+    if (verifyCancel) verifyCancel.disabled = busy;
+    if (verifyClose) verifyClose.disabled = busy;
+    if (verifySubmit) {
+      verifySubmit.disabled = busy;
+      verifySubmit.textContent = busy
+        ? verifyState.step === "pin"
+          ? "Sending…"
+          : "Confirming…"
+        : verifyState.step === "pin"
+          ? "Send code"
+          : "Confirm and save";
+    }
+  }
+
+  function showVerificationPinStep(message) {
+    verifyState.step = "pin";
+    verifyState.challengeId = null;
+
+    if (verifyCopy) {
+      verifyCopy.textContent =
+        "Two-step verification is required. Current credentials stay active until the new ones are confirmed.";
+    }
+    if (verifyPinField) verifyPinField.hidden = false;
+    if (verifyCodeField) verifyCodeField.hidden = true;
+    if (verifyPin) verifyPin.value = "";
+    if (verifyCode) verifyCode.value = "";
+    if (verifyPinHelp) {
+      verifyPinHelp.textContent =
+        "Enter the PIN from the server environment.";
+    }
+    if (verifyPin) verifyPin.focus();
+    setVerificationError(message || "");
+  }
+
+  function showVerificationCodeStep(data) {
+    verifyState.step = "code";
+    verifyState.challengeId = data.challengeId;
+
+    if (verifyPinField) verifyPinField.hidden = true;
+    if (verifyPin) verifyPin.value = "";
+    if (verifyCodeField) verifyCodeField.hidden = false;
+    if (verifyCode) verifyCode.value = "";
+    if (verifyCopy) {
+      verifyCopy.textContent = `A six-digit code was sent to ${
+        data.sentTo || "the server administrator email"
+      }. Enter it to finish saving.`;
+    }
+    if (verifyCodeHelp) {
+      verifyCodeHelp.textContent = `The code expires in ${
+        data.expiresInMinutes || 10
+      } minutes. Current credentials stay active until it is confirmed.`;
+    }
+    if (verifySubmit) verifySubmit.textContent = "Confirm and save";
+    if (verifyCode) verifyCode.focus();
+    setVerificationError("");
+  }
+
+  function closeVerificationModal() {
+    if (!verifyModal) return;
+
+    verifyModal.classList.remove("show");
+    document.body.classList.remove("modal-open");
+
+    const focusTarget = verifyState.returnFocus;
+
+    verifyState.card = null;
+    verifyState.challengeId = null;
+    verifyState.step = "pin";
+    verifyState.busy = false;
+
+    if (verifyPin) verifyPin.value = "";
+    if (verifyCode) verifyCode.value = "";
+
+    if (focusTarget && typeof focusTarget.focus === "function") {
+      focusTarget.focus();
+    }
+    verifyState.returnFocus = null;
+  }
+
+  function openVerificationModal(card) {
     const state = getState(card);
 
+    if (!verifyModal || !verifyTitle || !verifyCopy || !verifySubmit) return;
     if (!state || state.busy || Date.now() < state.rateLimitedUntil) return;
+    if (!encryptionConfigured || state.localResult?.valid !== true) return;
 
-    state.localResult = null;
-    clearCardError(card);
-    setCardBusy(card, "save");
+    verifyState.card = card;
+    verifyState.returnFocus = document.activeElement;
+
+    verifyTitle.textContent = `Save ${
+      INTEGRATION_LABELS[card] || card
+    } credentials`;
+    verifyCopy.textContent =
+      "Two-step verification is required. Current credentials stay active until the new ones are confirmed.";
+    showVerificationPinStep("");
+    setVerificationBusy(false);
+
+    verifyModal.classList.add("show");
+    document.body.classList.add("modal-open");
+    if (verifyPin) verifyPin.focus();
+  }
+
+  async function verificationFetch(path, body) {
+    const response = await fetch(`${API_URL}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+    let data = {};
 
     try {
-      const result = await integrationFetch(
-        `/integrations/${encodeURIComponent(card)}`,
-        { method: "PUT", fields, version: state.metadata?.version },
+      data = await response.json();
+    } catch (error) {
+      data = {};
+    }
+
+    return {
+      ok: response.ok,
+      status: response.status,
+      data,
+      retryAfter: Number(response.headers.get("Retry-After")) || 60,
+    };
+  }
+
+  function handleVerificationError(result, fallback) {
+    if (result.status === 401) {
+      closeVerificationModal();
+      handleAuthExpired();
+      return;
+    }
+
+    if (result.data.code === "encryption_not_configured") {
+      encryptionConfigured = false;
+      renderEncryptionNotice();
+      closeVerificationModal();
+      showMessage(
+        "Server encryption is not configured, so nothing was saved. Add a 32-byte INTEGRATION_ENCRYPTION_KEY to backend/.env, restart the backend, then try again.",
+        true,
+      );
+      return;
+    }
+
+    const code = result.data.code;
+    const expired =
+      code === "verification_expired" ||
+      code === "verification_exhausted" ||
+      code === "verification_not_found";
+
+    if (expired) {
+      showVerificationPinStep(
+        result.data.message || "Start the save again to request a new code.",
+      );
+      return;
+    }
+
+    if (code === "code_invalid" && verifyCode) verifyCode.value = "";
+
+    setVerificationError(
+      result.data.message || fallback || "Verification failed.",
+    );
+
+    if (code === "code_invalid" && verifyCode) verifyCode.focus();
+  }
+
+  async function submitVerification() {
+    const card = verifyState.card;
+    const state = getState(card);
+
+    if (!card || !state || verifyState.busy) return;
+
+    setVerificationError("");
+
+    if (verifyState.step === "pin") {
+      const pin = verifyPin ? verifyPin.value.trim() : "";
+
+      if (!pin) {
+        setVerificationError("Enter the administrator PIN.");
+        if (verifyPin) verifyPin.focus();
+        return;
+      }
+
+      setVerificationBusy(true);
+
+      try {
+        const result = await verificationFetch(
+          `/integrations/${encodeURIComponent(card)}/verification`,
+          {
+            fields: readFields(card),
+            version: state.metadata?.version,
+            pin,
+          },
+        );
+
+        if (!result.ok) {
+          handleVerificationError(
+            result,
+            "The confirmation code could not be sent.",
+          );
+          return;
+        }
+
+        showVerificationCodeStep(result.data);
+      } catch (error) {
+        setVerificationError(
+          "The server could not be reached. Check your connection and try again.",
+        );
+      } finally {
+        setVerificationBusy(false);
+      }
+      return;
+    }
+
+    const code = verifyCode ? verifyCode.value.trim() : "";
+
+    if (!/^\d{6}$/.test(code)) {
+      setVerificationError("Enter the six-digit code from the email.");
+      if (verifyCode) verifyCode.focus();
+      return;
+    }
+
+    setVerificationBusy(true);
+
+    try {
+      const result = await verificationFetch(
+        `/integrations/${encodeURIComponent(card)}/verification/confirm`,
+        { challengeId: verifyState.challengeId, code },
       );
 
       if (!result.ok) {
-        applyRequestError(
-          card,
-          collectError(
-            result,
-            "The integration credential could not be saved.",
-          ),
+        handleVerificationError(
+          result,
+          "The integration credential could not be saved.",
         );
         return;
       }
 
       clearFields(card);
+      closeVerificationModal();
       applyMetadata(card, result.data.integration);
-      showMessage(`${INTEGRATION_LABELS[card]} credentials saved to the database.`);
+      showMessage(
+        `${INTEGRATION_LABELS[card]} credentials saved to the database.`,
+      );
       await Promise.allSettled([
         refreshIntegrationMetadata(),
         loadGoogleStatus(),
       ]);
-    } catch (error) {
-      applyRequestError(card, {
-        code: "network_error",
-        message:
-          "The server could not be reached. Check your connection and try again.",
-      });
-    } finally {
-      setCardBusy(card, null);
       refreshAuditIfOpen();
+    } catch (error) {
+      setVerificationError(
+        "The server could not be reached. Check your connection and try again.",
+      );
+    } finally {
+      setVerificationBusy(false);
     }
   }
+
+  if (verifySubmit) {
+    verifySubmit.addEventListener("click", () => submitVerification());
+  }
+
+  if (verifyCancel) {
+    verifyCancel.addEventListener("click", () => closeVerificationModal());
+  }
+
+  if (verifyClose) {
+    verifyClose.addEventListener("click", () => closeVerificationModal());
+  }
+
+  [verifyPin, verifyCode].forEach((input) => {
+    if (!input) return;
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submitVerification();
+      }
+    });
+  });
 
   function openClearModal(card) {
     if (!clearModal || !clearTitle || !clearCopy || !clearConfirm) return;
@@ -1165,10 +1482,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
       root.querySelectorAll("[data-field]").forEach((fieldEl) => {
         const help = fieldEl.querySelector(".integration-field__help");
-        const input = fieldEl.querySelector("[data-secret-input]");
+        const input = fieldEl.querySelector("[data-secret-input], [data-setting-input]");
 
         if (help) help.dataset.originalHelp = help.textContent;
         if (!input) return;
+        if (input.matches("[data-setting-input]")) return;
         let control = input.closest(".integration-field__control");
         if (!control) {
           control = document.createElement("div");
@@ -1210,7 +1528,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       renderCard(card);
       root.addEventListener("input", (event) => {
-        const input = event.target.closest("[data-secret-input]");
+        const input = event.target.closest("[data-secret-input], [data-setting-input]");
 
         if (!input) return;
 
@@ -1250,7 +1568,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const name = action.dataset.action;
 
         if (name === "test") testCard(card);
-        if (name === "save") saveCard(card);
+        if (name === "save") openVerificationModal(card);
         if (name === "clear") {
           clearReturnFocus = action;
           openClearModal(card);

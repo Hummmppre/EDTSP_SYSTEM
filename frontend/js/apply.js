@@ -52,8 +52,8 @@
   ]);
   let provincesPromise = null;
 
-  const MAX_FILE_BYTES = 10 * 1024 * 1024;
-  const MAX_APPLICATION_BYTES = 30 * 1024 * 1024;
+  const MAX_FILE_BYTES = 25 * 1024 * 1024;
+  const MAX_APPLICATION_BYTES = 50 * 1024 * 1024;
   const MAX_FILES_PER_DOCUMENT = 10;
 
   // Storage uses snake_case; the multipart field and URL segment use camelCase.
@@ -583,7 +583,7 @@
         replace.addEventListener("click", () => {
           const picker = document.createElement("input");
           picker.type = "file";
-          picker.accept = ".pdf,.jpg,.jpeg,.png";
+          picker.accept = ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp";
           picker.className = "sr-only";
           picker.tabIndex = -1;
           picker.setAttribute(
@@ -663,15 +663,16 @@
     for (const file of files) {
       if (error) break;
 
-      if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) {
-        error = "That file is not a PDF, JPG or PNG. Choose a supported file.";
+      if (!/\.(pdf|docx?|xlsx?|jpe?g|png|webp)$/i.test(file.name)) {
+        error =
+          "That file is not a PDF, Word, Excel or image file. Choose a supported file.";
       } else if (!file.size) {
         error = "That file is empty. Choose another file.";
       } else if (file.size > MAX_FILE_BYTES) {
-        error = "Each file must be 10 MB or smaller.";
+        error = "Each file must be 25 MB or smaller.";
       } else if (total + file.size > MAX_APPLICATION_BYTES) {
         error =
-          "The documents would be too large together. Keep the total under 30 MB.";
+          "The documents would be too large together. Keep the total under 50 MB.";
       } else {
         total += file.size;
       }
@@ -893,7 +894,13 @@
     );
   }
 
-  async function fetchDocumentBlob(applicationId, fileId, button, busyLabel) {
+  // Public uploads can be fetched directly; older files still need the proxy.
+  function documentPublicUrl(file) {
+    const url = typeof file?.url === "string" ? file.url.trim() : "";
+    return /^https?:\/\//i.test(url) ? url : "";
+  }
+
+  async function fetchDocumentBlob(applicationId, file, button, busyLabel) {
     const label = button.textContent;
 
     button.disabled = true;
@@ -901,10 +908,21 @@
     setStatusDocumentError("");
 
     try {
-      const response = await fetch(
-        `${API_BASE}/applications/${applicationId}/documents/${fileId}`,
-        { headers: { Authorization: `Bearer ${authToken}` } },
-      );
+      const publicUrl = documentPublicUrl(file);
+      let response = null;
+
+      if (publicUrl) {
+        response = await fetch(publicUrl).catch(() => null);
+
+        if (response && !response.ok) response = null;
+      }
+
+      if (!response) {
+        response = await fetch(
+          `${API_BASE}/applications/${applicationId}/documents/${encodeURIComponent(file.fileId)}`,
+          { headers: { Authorization: `Bearer ${authToken}` } },
+        );
+      }
 
       if (response.status === 401) {
         clearSessionAndRedirect();
@@ -929,8 +947,8 @@
     }
   }
 
-  async function downloadDocument(applicationId, fileId, filename, button) {
-    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Preparing…");
+  async function downloadDocument(applicationId, file, filename, button) {
+    const blob = await fetchDocumentBlob(applicationId, file, button, "Preparing…");
 
     if (!blob) return;
 
@@ -946,11 +964,18 @@
     URL.revokeObjectURL(url);
   }
 
-  async function viewDocument(applicationId, fileId, button) {
+  async function viewDocument(applicationId, file, button) {
+    const publicUrl = documentPublicUrl(file);
+
+    if (publicUrl) {
+      window.open(publicUrl, "_blank", "noopener");
+      return;
+    }
+
     // Open the tab before awaiting the fetch so the click still counts as a
     // user gesture and the browser does not block the new tab.
     const viewer = window.open("", "_blank");
-    const blob = await fetchDocumentBlob(applicationId, fileId, button, "Opening…");
+    const blob = await fetchDocumentBlob(applicationId, file, button, "Opening…");
 
     if (!blob) {
       if (viewer && !viewer.closed) viewer.close();
@@ -982,7 +1007,7 @@
     const picker = document.createElement("input");
 
     picker.type = "file";
-    picker.accept = ".pdf,.jpg,.jpeg,.png";
+    picker.accept = ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp";
     picker.className = "sr-only";
 
     picker.addEventListener("change", async () => {
@@ -992,9 +1017,9 @@
 
       if (!file) return;
 
-      if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) {
+      if (!/\.(pdf|docx?|xlsx?|jpe?g|png|webp)$/i.test(file.name)) {
         setStatusDocumentError(
-          "That file is not a PDF, JPG or PNG. Please check the file and try again.",
+          "That file is not a PDF, Word, Excel or image file. Please check the file and try again.",
         );
         return;
       }
@@ -1005,7 +1030,7 @@
       }
 
       if (file.size > MAX_FILE_BYTES) {
-        setStatusDocumentError("Each file must be 10 MB or smaller.");
+        setStatusDocumentError("Each file must be 25 MB or smaller.");
         return;
       }
 
@@ -1035,7 +1060,7 @@
           form,
         );
 
-        await api(`/applications/${applicationId}/documents/${oldFileId}`, {
+        await api(`/applications/${applicationId}/documents/${encodeURIComponent(oldFileId)}`, {
           method: "DELETE",
           body: JSON.stringify({ version: uploaded.version }),
         });
@@ -1104,7 +1129,7 @@
     setStatusDocumentError("");
 
     try {
-      await api(`/applications/${applicationId}/documents/${fileId}`, {
+      await api(`/applications/${applicationId}/documents/${encodeURIComponent(fileId)}`, {
         method: "DELETE",
         body: JSON.stringify({ version }),
       });
@@ -1155,7 +1180,7 @@
         name.title = `View ${file.filename}`;
         name.setAttribute("aria-label", `View ${file.filename}`);
         name.addEventListener("click", () =>
-          viewDocument(application._id, file.fileId, name),
+          viewDocument(application._id, file, name),
         );
 
         const size = document.createElement("span");
@@ -1171,7 +1196,7 @@
         view.textContent = "View";
         view.setAttribute("aria-label", `View ${file.filename}`);
         view.addEventListener("click", () =>
-          viewDocument(application._id, file.fileId, view),
+          viewDocument(application._id, file, view),
         );
 
         const download = document.createElement("button");
@@ -1181,7 +1206,7 @@
         download.addEventListener("click", () =>
           downloadDocument(
             application._id,
-            file.fileId,
+            file,
             file.filename,
             download,
           ),

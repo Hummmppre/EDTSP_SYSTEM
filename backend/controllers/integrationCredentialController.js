@@ -1,6 +1,9 @@
 const User = require("../models/User");
 const IntegrationAudit = require("../models/IntegrationAudit");
-const { CARD_INTEGRATIONS } = require("../lib/integrations/catalog");
+const {
+  CARD_INTEGRATIONS,
+  getDefinition,
+} = require("../lib/integrations/catalog");
 const { validateIntegration } = require("../lib/integrations");
 const { recordAudit } = require("../lib/integrationAudit");
 const {
@@ -19,6 +22,8 @@ const {
 } = require("../lib/integrationCredentials");
 const { IntegrationCryptoError } = require("../lib/credentialCrypto");
 const { readConnection } = require("../lib/googleConnection");
+const verification = require("../lib/integrationVerification");
+const mailer = require("../lib/mailer");
 
 const { requireVersion, sendVersionConflict } = require('../lib/settingsVersion');
 const GOOGLE_CARDS = new Set(["google-calendar", "google-sheets"]);
@@ -231,7 +236,30 @@ async function testIntegration(req, res) {
   }
 }
 
-async function saveIntegration(req, res) {
+function verificationMessage(code, attemptsRemaining) {
+  switch (code) {
+    case "verification_not_found":
+      return "This confirmation is no longer valid. Start the save again.";
+    case "verification_expired":
+      return "The confirmation code expired. The credentials were not saved. Start the save again.";
+    case "code_invalid":
+      return `The confirmation code is incorrect. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? "" : "s"} remaining.`;
+    case "verification_exhausted":
+      return "Too many incorrect confirmation codes. The credentials were not saved. Start the save again.";
+    default:
+      return "The confirmation code could not be verified.";
+  }
+}
+
+function verificationStatus(code) {
+  return code === "verification_expired" ? 410 : 400;
+}
+
+function sendRetryAfter(res, retryAfterMs) {
+  res.set("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+}
+
+async function requestVerification(req, res) {
   const card = assertCard(req, res);
 
   if (!card) return;
@@ -239,6 +267,7 @@ async function saveIntegration(req, res) {
   try {
     const version = requireVersion(req.body, res);
     if (version === null) return;
+
     if (!encryptionConfigured()) {
       return sendError(
         res,
@@ -285,15 +314,79 @@ async function saveIntegration(req, res) {
       );
     }
 
+    const pin = typeof req.body.pin === "string" ? req.body.pin.trim() : "";
+
+    if (!pin) {
+      return sendError(
+        res,
+        400,
+        "pin_required",
+        "Enter the administrator PIN to continue.",
+      );
+    }
+
+    if (!verification.pinConfigured()) {
+      return sendError(
+        res,
+        503,
+        "verification_not_configured",
+        "Two-step verification is not configured on the server. Add SU_PIN to the server environment.",
+      );
+    }
+
+    const admin = await adminFor(req);
+    const lock = verification.pinLockStatus(admin.id);
+
+    if (lock.locked) {
+      sendRetryAfter(res, lock.retryAfterMs);
+
+      return sendError(
+        res,
+        429,
+        "pin_locked",
+        "Too many incorrect PIN attempts. Try again later.",
+      );
+    }
+
+    if (!verification.verifyPin(pin)) {
+      verification.recordPinFailure(admin.id);
+
+      await recordAudit({
+        card,
+        action: "verify",
+        outcome: "failure",
+        code: "pin_invalid",
+        admin,
+        ip: req.ip,
+      });
+
+      return sendError(
+        res,
+        403,
+        "pin_invalid",
+        "The administrator PIN is incorrect.",
+      );
+    }
+
+    verification.clearPinFailures(admin.id);
+
+    const recipient = verification.verificationEmail();
+
+    if (!recipient) {
+      return sendError(
+        res,
+        503,
+        "verification_email_not_configured",
+        "Two-step verification has no destination email. Add SU_EMAIL to the server environment.",
+      );
+    }
+
     const result = await validateIntegration(card, {
       values: resolved.values,
       context: await validationContext(card),
     });
 
-    if (
-      result.state === "awaiting_connection" &&
-      !GOOGLE_CARDS.has(card)
-    ) {
+    if (result.state === "awaiting_connection" && !GOOGLE_CARDS.has(card)) {
       return sendError(
         res,
         422,
@@ -303,8 +396,6 @@ async function saveIntegration(req, res) {
     }
 
     if (!result.valid) {
-      const admin = await adminFor(req);
-
       await recordAudit({
         card,
         action: "save",
@@ -319,13 +410,128 @@ async function saveIntegration(req, res) {
       });
     }
 
+    const challenge = verification.createChallenge({
+      card,
+      adminId: req.user.id,
+      version,
+      fields: resolved.values,
+    });
+    const label =
+      (getDefinition(card) && getDefinition(card).label) || card;
+    const delivery = await mailer.sendIntegrationVerificationCode({
+      to: recipient,
+      code: challenge.code,
+      integrationLabel: label,
+      expiresMinutes: Math.round(verification.CODE_TTL_MS / 60000),
+      requestedBy: admin.email,
+    });
+
+    if (!delivery || !delivery.sent) {
+      verification.destroyChallenge(challenge.id);
+
+      return sendError(
+        res,
+        502,
+        "verification_email_failed",
+        "The confirmation code could not be emailed, so nothing was saved. Check the Brevo and email settings on the server.",
+      );
+    }
+
+    await recordAudit({
+      card,
+      action: "verify",
+      outcome: "success",
+      code: "code_sent",
+      admin,
+      ip: req.ip,
+    });
+
+    return res.status(200).json({
+      success: true,
+      challengeId: challenge.id,
+      expiresAt: new Date(challenge.expiresAt).toISOString(),
+      expiresInMinutes: Math.round(verification.CODE_TTL_MS / 60000),
+      sentTo: verification.maskEmail(recipient),
+    });
+  } catch (error) {
+    console.error("Integration verification request error.");
+
+    return sendError(
+      res,
+      500,
+      "internal_error",
+      "The confirmation code could not be sent.",
+    );
+  }
+}
+
+async function confirmVerification(req, res) {
+  const card = assertCard(req, res);
+
+  if (!card) return;
+
+  try {
+    const challengeId =
+      typeof req.body.challengeId === "string" ? req.body.challengeId : "";
+    const code = typeof req.body.code === "string" ? req.body.code.trim() : "";
+    const admin = await adminFor(req);
+
+    if (!challengeId) {
+      return sendError(
+        res,
+        400,
+        "verification_not_found",
+        verificationMessage("verification_not_found"),
+      );
+    }
+
+    if (!encryptionConfigured()) {
+      return sendError(
+        res,
+        503,
+        "encryption_not_configured",
+        "Integration credential encryption is not configured on the server.",
+      );
+    }
+
+    const checked = verification.verifyCode({
+      id: challengeId,
+      adminId: req.user.id,
+      card,
+      code,
+    });
+
+    if (!checked.ok) {
+      if (checked.code === "code_invalid" || checked.code === "verification_exhausted") {
+        await recordAudit({
+          card,
+          action: "verify",
+          outcome: "failure",
+          code: checked.code,
+          admin,
+          ip: req.ip,
+        });
+      }
+
+      return sendError(
+        res,
+        verificationStatus(checked.code),
+        checked.code,
+        verificationMessage(checked.code, checked.attemptsRemaining),
+        Number.isInteger(checked.attemptsRemaining)
+          ? { attemptsRemaining: checked.attemptsRemaining }
+          : {},
+      );
+    }
+
+    const challenge = checked.challenge;
+
     let metadata = await saveOverride({
       card,
-      fields: resolved.values,
-      version,
+      fields: challenge.fields,
+      version: challenge.version,
       adminId: req.user.id,
     });
-    const admin = await adminFor(req);
 
     // The credential write is the commit point. Status and audit failures must
     // not turn a successful save into an error response.
@@ -334,11 +540,11 @@ async function saveIntegration(req, res) {
 
       await upsertValidationStatus({
         card,
-        valid: result.valid,
-        state: result.state,
-        code: result.code,
-        message: result.message,
-        checkedAt: result.checkedAt,
+        valid: true,
+        state: "valid",
+        code: "ok",
+        message: "Credentials saved after two-step verification.",
+        checkedAt: new Date(),
         credentialUpdatedAt,
       });
       metadata = (await getMetadata(card)) || metadata;
@@ -350,7 +556,7 @@ async function saveIntegration(req, res) {
       card,
       action: "save",
       outcome: "success",
-      code: result.code,
+      code: "verified_save",
       admin,
       ip: req.ip,
     });
@@ -360,7 +566,12 @@ async function saveIntegration(req, res) {
       integration: metadata,
     });
   } catch (error) {
-    if (error.code === 'VERSION_CONFLICT') return sendVersionConflict(res, { currentVersion: error.currentVersion });
+    if (error.code === "VERSION_CONFLICT") {
+      return sendVersionConflict(res, {
+        currentVersion: error.currentVersion,
+      });
+    }
+
     if (error instanceof IntegrationCryptoError) {
       return sendError(res, error.httpStatus, error.code, error.message);
     }
@@ -380,13 +591,18 @@ async function saveIntegration(req, res) {
       return sendError(res, 500, error.code, error.message);
     }
 
-    if (error && (error.code === "unknown_field" || error.code === "invalid_field" || error.code === "missing_field")) {
+    if (
+      error &&
+      (error.code === "unknown_field" ||
+        error.code === "invalid_field" ||
+        error.code === "missing_field")
+    ) {
       return sendError(res, 400, error.code, "A credential value is invalid.", {
         field: error.field,
       });
     }
 
-    console.error("Integration save error.");
+    console.error("Integration verification confirm error.");
 
     return sendError(
       res,
@@ -533,7 +749,8 @@ async function buildIntegrationMetadata() {
 module.exports = {
   buildIntegrationMetadata,
   testIntegration,
-  saveIntegration,
+  requestVerification,
+  confirmVerification,
   clearIntegration,
   listAudit,
   parseFieldsBody,

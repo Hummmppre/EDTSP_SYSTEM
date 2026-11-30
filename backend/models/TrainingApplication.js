@@ -1,12 +1,20 @@
 const mongoose = require("mongoose");
 
-// One file attached to a document: the GridFS pointer plus what the office
-// needs to list it without asking the bucket.
+// One file attached to a document: the UploadThing key plus what the office
+// needs to list it without asking the storage API.
 const documentFileSchema = new mongoose.Schema(
     {
         fileId: {
-            type: mongoose.Schema.Types.ObjectId,
+            // UploadThing keys are strings; legacy GridFS ids also cast here.
+            type: String,
             required: true
+        },
+
+        // Public UploadThing URL for the stored file. Empty for files stored
+        // before the migration; those stay behind the download routes.
+        url: {
+            type: String,
+            default: ""
         },
 
         filename: {
@@ -169,8 +177,8 @@ const applicationSchema = new mongoose.Schema(
             required: true
         },
 
-        // Curriculum Vitae + Valid ID. The blobs live in GridFS; these entries
-        // are only the pointers and the metadata the office needs to review.
+        // Curriculum Vitae + Valid ID. The files live in UploadThing; these
+        // entries are only the keys and the metadata the office needs to review.
         documents: [applicationDocumentSchema],
 
         status: {
